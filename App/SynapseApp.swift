@@ -1,0 +1,865 @@
+import SwiftUI
+import Security
+import SynapseCore
+
+private let accent = Color(red: 0.72, green: 0.66, blue: 1.0)
+private let canvas = Color(red: 0.046, green: 0.051, blue: 0.085)
+private let panel = Color(red: 0.093, green: 0.10, blue: 0.15)
+private let cyan = Color(red: 0.30, green: 0.88, blue: 0.88)
+
+enum Secrets {
+    private static func query(_ id: UUID) -> [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword,
+         kSecAttrService as String: "Synapse.Provider",
+         kSecAttrAccount as String: id.uuidString]
+    }
+
+    static func load(_ id: UUID) throws -> String {
+        var q = query(id)
+        q[kSecReturnData as String] = true
+        q[kSecMatchLimit as String] = kSecMatchLimitOne
+        var item: CFTypeRef?
+        let status = SecItemCopyMatching(q as CFDictionary, &item)
+        if status == errSecItemNotFound { return "" }
+        guard status == errSecSuccess, let data = item as? Data,
+              let value = String(data: data, encoding: .utf8) else {
+            throw CoreError("The credential could not be read from this iPhone’s Keychain.")
+        }
+        return value
+    }
+
+    static func remove(_ id: UUID) throws {
+        let status = SecItemDelete(query(id) as CFDictionary)
+        guard status == errSecSuccess || status == errSecItemNotFound else {
+            throw CoreError("The credential could not be deleted. The connection was kept.")
+        }
+    }
+
+    static func save(_ key: String, _ id: UUID) throws {
+        if key.isEmpty { try remove(id); return }
+        let q = query(id)
+        let data = Data(key.utf8)
+        let status = SecItemUpdate(q as CFDictionary, [kSecValueData as String: data] as CFDictionary)
+        if status == errSecItemNotFound {
+            var item = q
+            item[kSecValueData as String] = data
+            item[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+            guard SecItemAdd(item as CFDictionary, nil) == errSecSuccess else {
+                throw CoreError("The credential could not be saved to Keychain.")
+            }
+        } else if status != errSecSuccess {
+            throw CoreError("The credential could not be replaced in Keychain.")
+        }
+    }
+}
+
+@MainActor final class Workspace: ObservableObject {
+    @Published private(set) var agents: [Agent] = [] { didSet { persist() } }
+    @Published private(set) var selected: [UUID] = [] { didSet { persist() } }
+    @Published var mode: Mode = .council
+    @Published private(set) var events: [Event] = []
+    @Published private(set) var messages: [Message] = [] { didSet { persist() } }
+    @Published private(set) var running = false
+    @Published private(set) var stopping = false
+    @Published private(set) var endedEarly = false
+    @Published var error: String?
+    @Published var rounds = 1
+    @Published var maxTokens = 2048
+    @Published var includeHistory = false
+    private var task: Task<Void, Never>?
+    private var ready = false
+
+    init() {
+        let d = UserDefaults.standard
+        agents = (try? JSONDecoder().decode([Agent].self, from: d.data(forKey: "agents") ?? Data())) ?? []
+        selected = (try? JSONDecoder().decode([UUID].self, from: d.data(forKey: "selected") ?? Data())) ?? []
+        let current = Set(agents.map(\.id))
+        var seen = Set<UUID>()
+        selected = Array(selected.filter { current.contains($0) && seen.insert($0).inserted }.prefix(6))
+        messages = (try? JSONDecoder().decode([Message].self, from: d.data(forKey: "messages") ?? Data())) ?? []
+        ready = true
+    }
+
+    var team: [Agent] {
+        selected.compactMap { id in agents.first { $0.id == id } }
+    }
+
+    var unselected: [Agent] { agents.filter { !selected.contains($0.id) } }
+
+    private func persist() {
+        guard ready else { return }
+        let d = UserDefaults.standard
+        d.set(try? JSONEncoder().encode(agents), forKey: "agents")
+        d.set(try? JSONEncoder().encode(selected), forKey: "selected")
+        d.set(try? JSONEncoder().encode(messages), forKey: "messages")
+    }
+
+    func select(_ agent: Agent) {
+        guard !running, selected.count < 6, !selected.contains(agent.id) else { return }
+        selected.append(agent.id)
+    }
+
+    func deselect(_ agent: Agent) {
+        guard !running else { return }
+        selected.removeAll { $0 == agent.id }
+    }
+
+    func move(from: IndexSet, to: Int) {
+        guard !running else { return }
+        selected.move(fromOffsets: from, toOffset: to)
+    }
+
+    func save(_ agent: Agent, replacement: String?) throws {
+        guard !running else { return }
+        if let replacement { try Secrets.save(replacement, agent.id) }
+        if let index = agents.firstIndex(where: { $0.id == agent.id }) {
+            agents[index] = agent
+        } else {
+            agents.append(agent)
+            select(agent)
+        }
+    }
+
+    func remove(_ agent: Agent) throws {
+        guard !running else { return }
+        try Secrets.remove(agent.id)
+        deselect(agent)
+        agents.removeAll { $0.id == agent.id }
+    }
+
+    func clear() {
+        guard !running else { return }
+        messages = []
+        events = []
+        error = nil
+        endedEarly = false
+    }
+
+    @discardableResult func send(_ text: String) -> Bool {
+        let prompt = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !running, !prompt.isEmpty else { return false }
+        let team = self.team
+        guard !team.isEmpty else { error = "Select a model in Collective first."; return false }
+        let prior = includeHistory ? messages : []
+        messages.append(Message("user", prompt))
+        events = []
+        running = true
+        stopping = false
+        endedEarly = false
+        error = nil
+        let engine = Collective(client: HTTPClient(key: { try Secrets.load($0) }))
+        let mode = self.mode, rounds = self.rounds, tokens = self.maxTokens
+
+        task = Task {
+            defer { running = false; stopping = false; task = nil }
+            do {
+                let answer = try await engine.run(
+                    prompt: prompt, history: prior, agents: team, mode: mode,
+                    rounds: rounds, maxTokens: tokens
+                ) { [weak self] event in
+                    await self?.record(event)
+                }
+                try Task.checkCancellation()
+                messages.append(Message("assistant", answer))
+            } catch {
+                if Task.isCancelled || error is CancellationError {
+                    endedEarly = true
+                } else {
+                    self.error = error.localizedDescription
+                }
+            }
+        }
+        return true
+    }
+
+    private func record(_ event: Event) {
+        if !stopping { events.append(event) }
+    }
+
+    func stop() {
+        guard running, !stopping else { return }
+        stopping = true
+        task?.cancel()
+    }
+}
+
+@main struct SynapseApp: App {
+    @StateObject private var workspace = Workspace()
+    var body: some Scene {
+        WindowGroup {
+            RootView()
+                .environmentObject(workspace)
+                .preferredColorScheme(.dark)
+                .tint(accent)
+        }
+    }
+}
+
+private enum Destination: Hashable { case workspace, collective, providers }
+
+struct RootView: View {
+    @State private var tab: Destination = .workspace
+    var body: some View {
+        TabView(selection: $tab) {
+            ChatView(openProviders: { tab = .providers }, openCollective: { tab = .collective })
+                .tabItem { Label("Workspace", systemImage: "sparkle") }.tag(Destination.workspace)
+            TeamView(openProviders: { tab = .providers })
+                .tabItem { Label("Collective", systemImage: "point.3.connected.trianglepath.dotted") }.tag(Destination.collective)
+            ConnectionsView()
+                .tabItem { Label("Providers", systemImage: "square.stack.3d.up") }.tag(Destination.providers)
+        }
+    }
+}
+
+private extension Mode {
+    var displayName: String {
+        switch self {
+        case .autonomous: return "Planner"
+        default: return rawValue
+        }
+    }
+
+    var explanation: String {
+        switch self {
+        case .solo: return "Only the first model answers."
+        case .parallel: return "Specialists answer independently, then the first model combines their work."
+        case .council: return "Specialists draft and review each other’s work before synthesis."
+        case .autonomous: return "The first model writes a plan, then specialists draft, review and synthesize. Text only; no tools are run."
+        }
+    }
+}
+
+private struct WorkspaceHero: View {
+    let hasModels: Bool
+    let start: () -> Void
+    var body: some View {
+        VStack(alignment: .leading, spacing: 15) {
+            Image(systemName: "point.3.connected.trianglepath.dotted")
+                .font(.system(size: 44, weight: .light))
+                .foregroundStyle(cyan)
+                .accessibilityHidden(true)
+            Text("S Y N A P S E   /   W O R K S P A C E")
+                .font(.caption2.monospaced().weight(.semibold))
+                .foregroundStyle(accent)
+                .accessibilityHidden(true)
+            Text("Many minds.\nOne direction.")
+                .font(.system(.largeTitle, design: .rounded, weight: .black))
+                .accessibilityAddTraits(.isHeader)
+            Text("Bring your own models and put them to work together.")
+                .font(.subheadline).foregroundStyle(.secondary)
+            Button(action: start) {
+                Label(hasModels ? "Assemble your team" : "Connect a model",
+                      systemImage: hasModels ? "person.2" : "plus.circle")
+            }
+            .buttonStyle(.borderedProminent)
+            .foregroundStyle(.black)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(24)
+        .background {
+            RoundedRectangle(cornerRadius: 26).fill(LinearGradient(
+                colors: [Color(red: 0.16, green: 0.13, blue: 0.27), panel, canvas],
+                startPoint: .topTrailing, endPoint: .bottomLeading))
+        }
+        .overlay { RoundedRectangle(cornerRadius: 26).strokeBorder(accent.opacity(0.25)) }
+    }
+}
+
+struct ChatView: View {
+    @EnvironmentObject private var w: Workspace
+    @State private var prompt = ""
+    @State private var showActivity = false
+    @State private var confirmClear = false
+    @FocusState private var composing: Bool
+    let openProviders: () -> Void
+    let openCollective: () -> Void
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 0) {
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 14) {
+                            if w.messages.isEmpty {
+                                WorkspaceHero(hasModels: !w.agents.isEmpty,
+                                              start: w.agents.isEmpty ? openProviders : openCollective)
+                            }
+                            ForEach(w.messages.indices, id: \.self) { index in message(w.messages[index]) }
+                            if !w.events.isEmpty { activity }
+                            if w.running {
+                                HStack(spacing: 9) {
+                                    ProgressView().controlSize(.small)
+                                    Text(w.stopping ? "Stopping…" : "Models are working…")
+                                }.font(.footnote).foregroundStyle(.secondary)
+                            } else if w.endedEarly {
+                                Label("Stopped. Completed replies are still in activity.", systemImage: "pause.circle")
+                                    .font(.footnote).foregroundStyle(.secondary)
+                            }
+                            if let error = w.error {
+                                Label(error, systemImage: "exclamationmark.triangle")
+                                    .font(.footnote).foregroundStyle(.orange)
+                            }
+                            Color.clear.frame(height: 1).id("latest")
+                        }
+                        .padding()
+                    }
+                    .scrollDismissesKeyboard(.interactively)
+                    .onChange(of: w.events.count) { _, _ in
+                        if showActivity && !composing { proxy.scrollTo("latest", anchor: .bottom) }
+                    }
+                    .onChange(of: w.messages.count) { _, _ in
+                        proxy.scrollTo("latest", anchor: .bottom)
+                    }
+                    .onChange(of: w.running) { _, _ in
+                        if !composing { proxy.scrollTo("latest", anchor: .bottom) }
+                    }
+                    .onAppear {
+                        if !w.messages.isEmpty { proxy.scrollTo("latest", anchor: .bottom) }
+                    }
+                }
+                composer
+            }
+            .background(canvas.ignoresSafeArea())
+            .navigationTitle("Synapse")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Clear conversation", systemImage: "square.and.pencil") { confirmClear = true }
+                        .labelStyle(.iconOnly).disabled(w.running || w.messages.isEmpty)
+                }
+            }
+            .confirmationDialog("Clear the conversation on this iPhone?", isPresented: $confirmClear,
+                                titleVisibility: .visible) {
+                Button("Clear conversation", role: .destructive) { w.clear() }
+            } message: {
+                Text("This removes the local conversation and activity, not records already held by providers.")
+            }
+        }
+    }
+
+    private func message(_ m: Message) -> some View {
+        let isMine = m.role == "user"
+        return VStack(alignment: .leading, spacing: 8) {
+            Label(isMine ? "You" : "Synapse", systemImage: isMine ? "person.circle" : "sparkle")
+                .font(.caption.bold()).foregroundStyle(isMine ? Color.secondary : cyan)
+            Text(m.content).textSelection(.enabled)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(15)
+        .background(isMine ? accent.opacity(0.13) : panel, in: RoundedRectangle(cornerRadius: 18))
+    }
+
+    private var activity: some View {
+        DisclosureGroup(isExpanded: $showActivity) {
+            ForEach(w.events) { event in
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("\(event.agent) · \(event.phase)")
+                        .font(.caption.bold()).foregroundStyle(event.phase == "Error" ? .orange : accent)
+                    Text(event.text).font(.subheadline).textSelection(.enabled)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.vertical, 6)
+            }
+        } label: {
+            Label("Collective activity · \(w.events.count)", systemImage: "waveform.path")
+                .font(.subheadline.bold())
+        }
+        .padding(15)
+        .background(panel, in: RoundedRectangle(cornerRadius: 18))
+    }
+
+    private var composer: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Menu {
+                    Picker("Mode", selection: $w.mode) {
+                        ForEach(Mode.allCases, id: \.self) { Text($0.displayName).tag($0) }
+                    }
+                } label: {
+                    Label(w.mode.displayName, systemImage: "circle.hexagongrid").font(.subheadline.bold())
+                }
+                .disabled(w.running)
+                Spacer()
+                Button(action: w.agents.isEmpty ? openProviders : openCollective) {
+                    Text(w.team.isEmpty ? "Select models" : "\(w.team.count) selected")
+                        .font(.caption.weight(.semibold))
+                }.disabled(w.running)
+            }
+            Text(w.mode == .solo
+                 ? "Your task is sent to the first selected model."
+                 : "Selected providers receive your task and may see each other’s replies.")
+                .font(.caption2).foregroundStyle(.secondary)
+            HStack(alignment: .bottom, spacing: 10) {
+                TextField("Give your collective a task…", text: $prompt, axis: .vertical)
+                    .lineLimit(1...5).focused($composing)
+                    .padding(12).background(canvas, in: RoundedRectangle(cornerRadius: 14))
+                Button {
+                    if w.running { w.stop() }
+                    else if w.send(prompt) { prompt = ""; composing = false }
+                } label: {
+                    Image(systemName: w.running ? "stop.fill" : "arrow.up")
+                        .font(.system(size: 17, weight: .bold))
+                        .frame(width: 46, height: 46)
+                        .background(accent, in: Circle()).foregroundStyle(.black)
+                }
+                .accessibilityLabel(w.running ? "Stop current run" : "Send task")
+                .disabled(w.stopping || (!w.running && (w.team.isEmpty ||
+                          prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)))
+            }
+        }
+        .padding(14).background(panel)
+    }
+}
+
+struct TeamView: View {
+    @EnvironmentObject private var w: Workspace
+    let openProviders: () -> Void
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    if w.team.isEmpty {
+                        Text("Select specialists below or connect a provider.").foregroundStyle(.secondary)
+                    }
+                    ForEach(w.team) { agent in
+                        HStack {
+                            Text(w.team.first?.id == agent.id ? "LEAD" : "\((w.selected.firstIndex(of: agent.id) ?? 0) + 1)")
+                                .font(.caption2.monospaced().bold()).foregroundStyle(cyan)
+                                .padding(7).background(cyan.opacity(0.12), in: RoundedRectangle(cornerRadius: 6))
+                            modelLabel(agent)
+                            Spacer()
+                            Button("Remove from team", systemImage: "minus.circle") { w.deselect(agent) }
+                                .labelStyle(.iconOnly).buttonStyle(.borderless).disabled(w.running)
+                        }
+                    }
+                    .onMove(perform: w.move)
+                } header: {
+                    Text("Team · \(w.team.count)/6")
+                } footer: {
+                    Text("The first model coordinates. Tap Edit to change the order.")
+                }
+
+                Section("Available specialists") {
+                    ForEach(w.unselected) { agent in
+                        Button { w.select(agent) } label: {
+                            HStack {
+                                modelLabel(agent)
+                                Spacer()
+                                Image(systemName: "plus.circle")
+                            }
+                        }
+                        .disabled(w.running || w.team.count >= 6)
+                    }
+                    Button("Connect a provider", systemImage: "plus") { openProviders() }
+                        .disabled(w.running)
+                }
+
+                Section {
+                    Picker("Mode", selection: $w.mode) {
+                        ForEach(Mode.allCases, id: \.self) { Text($0.displayName).tag($0) }
+                    }
+                    if w.mode == .council || w.mode == .autonomous {
+                        Stepper("Review rounds: \(w.rounds)", value: $w.rounds, in: 1...3)
+                    }
+                    Stepper("Output limit: \(w.maxTokens) tokens", value: $w.maxTokens, in: 512...8192, step: 512)
+                    Toggle("Send recent conversation history", isOn: $w.includeHistory)
+                } header: {
+                    Text("Orchestration")
+                } footer: {
+                    Text("\(w.mode.explanation) Providers can charge for requests already sent, even if you stop the run.")
+                }.disabled(w.running)
+            }
+            .navigationTitle("Collective")
+            .scrollContentBackground(.hidden).background(canvas)
+            .toolbar { EditButton().disabled(w.running || w.team.count < 2) }
+        }
+    }
+
+    private func modelLabel(_ agent: Agent) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(agent.name).font(.headline).foregroundStyle(.primary)
+            Text("\(agent.role) · \(agent.model)").font(.caption).foregroundStyle(.secondary)
+        }
+    }
+}
+
+private struct ProviderSheet: Identifiable {
+    let id = UUID()
+    var existing: Agent?
+    var preset: Preset?
+}
+
+struct ConnectionsView: View {
+    @EnvironmentObject private var w: Workspace
+    @State private var editor: ProviderSheet?
+    @State private var pendingDeletion: Agent?
+    @State private var error: String?
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section("Your connections") {
+                    if w.agents.isEmpty { Text("No providers connected yet.").foregroundStyle(.secondary) }
+                    ForEach(w.agents) { agent in
+                        Button {
+                            editor = ProviderSheet(existing: agent)
+                        } label: {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(agent.name).font(.headline).foregroundStyle(.primary)
+                                    Text(agent.model).font(.caption).foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                Image(systemName: "pencil").accessibilityHidden(true)
+                            }
+                        }
+                        .accessibilityHint("Edit or replace its credential")
+                        .disabled(w.running)
+                        .swipeActions(allowsFullSwipe: false) {
+                            Button("Delete", role: .destructive) { pendingDeletion = agent }
+                                .disabled(w.running)
+                        }
+                    }
+                    Button("Connect provider", systemImage: "plus.circle.fill") {
+                        editor = ProviderSheet()
+                    }.disabled(w.running)
+                }
+                Section("Provider catalog") {
+                    ForEach(Preset.all) { preset in
+                        Button { editor = ProviderSheet(preset: preset) } label: {
+                            HStack {
+                                Image(systemName: preset.id == "antigravity" ? "g.circle" : "cpu")
+                                    .foregroundStyle(accent).accessibilityHidden(true)
+                                Text(preset.name).foregroundStyle(.primary)
+                                Spacer()
+                                Text(preset.id == "antigravity" || preset.id == "copilot" ? "Bridge" : "API")
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                        .disabled(w.running)
+                    }
+                }
+                Section {
+                    Label("Saved credentials stay in the Keychain on this iPhone.", systemImage: "lock.shield")
+                    Text("Only enter model API keys or the separate access token for a bridge you control. Never enter your account password here.")
+                }
+                .font(.footnote).foregroundStyle(.secondary)
+            }
+            .navigationTitle("Providers")
+            .scrollContentBackground(.hidden).background(canvas)
+            .sheet(item: $editor) { item in AddProvider(existing: item.existing, initialPreset: item.preset) }
+            .confirmationDialog("Delete this connection and its saved credential?", isPresented: Binding(
+                get: { pendingDeletion != nil },
+                set: { if !$0 { pendingDeletion = nil } }
+            ), titleVisibility: .visible, presenting: pendingDeletion) { agent in
+                Button("Delete \(agent.name)", role: .destructive) {
+                    do { try w.remove(agent) } catch { self.error = error.localizedDescription }
+                }
+            }
+            .alert("Couldn’t delete connection", isPresented: Binding(
+                get: { error != nil }, set: { if !$0 { error = nil } }
+            )) { Button("OK", role: .cancel) { error = nil } } message: {
+                Text(error ?? "")
+            }
+        }
+    }
+}
+
+private struct AddProvider: View {
+    @EnvironmentObject private var w: Workspace
+    @Environment(\.dismiss) private var dismiss
+    private let existing: Agent?
+    @State private var preset: Preset
+    @State private var endpoint: String
+    @State private var key = ""
+    @State private var model: String
+    @State private var name: String
+    @State private var role: String
+    @State private var bearer: Bool
+    @State private var hasStoredKey = false
+    @State private var clearStoredKey = false
+    @State private var showOpenRouter = false
+    @State private var usingOpenRouterLogin = false
+    @State private var results: [String] = []
+    @State private var feedback = ""
+    @State private var discovery: Task<Void, Never>?
+    @State private var busy = false
+
+    init(existing: Agent? = nil, initialPreset: Preset? = nil) {
+        self.existing = existing
+        let match = existing.flatMap { agent in Preset.all.first { $0.id == agent.preset } }
+        let initial = match ?? initialPreset ?? Preset.all[0]
+        _preset = State(initialValue: initial)
+        _endpoint = State(initialValue: existing?.endpoint ?? initial.endpoint)
+        _model = State(initialValue: existing?.model ?? Self.defaultModel(initial.id))
+        _name = State(initialValue: existing?.name ?? initial.name)
+        _role = State(initialValue: existing?.role ?? "Specialist")
+        _bearer = State(initialValue: existing?.bearer ?? false)
+    }
+
+    private static func defaultModel(_ id: String) -> String { id == "antigravity" ? "default" : "" }
+
+    private var isBridge: Bool { ["antigravity", "copilot"].contains(preset.id) }
+    private var isLocal: Bool { ["ollama", "vllm", "litellm"].contains(preset.id) }
+    private var customEndpointAllowed: Bool { preset.id.hasPrefix("custom") || isLocal || isBridge }
+    private var keyOptional: Bool { isLocal || preset.id.hasPrefix("custom") }
+    private var trimmedKey: String { key.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var targetEndpoint: String { customEndpointAllowed ? endpoint.trimmingCharacters(in: .whitespacesAndNewlines) : preset.endpoint }
+    private var canReuseKey: Bool {
+        guard let existing else { return false }
+        return existing.preset == preset.id && existing.endpoint == targetEndpoint
+    }
+    private var effectiveKeyPresent: Bool { !trimmedKey.isEmpty || (canReuseKey && hasStoredKey && !clearStoredKey) }
+
+    private func isPrivateHost(_ host: String) -> Bool {
+        let host = host.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+        if host == "localhost" || host == "::1" || host.hasSuffix(".local") { return true }
+        let octets = host.split(separator: ".", omittingEmptySubsequences: false).compactMap { UInt8($0) }
+        if octets.count == 4 {
+            return octets[0] == 127 || octets[0] == 10 ||
+                (octets[0] == 192 && octets[1] == 168) ||
+                (octets[0] == 172 && (16...31).contains(octets[1]))
+        }
+        // Unique-local IPv6; URLComponents has already parsed the address.
+        return host.contains(":") && (host.hasPrefix("fc") || host.hasPrefix("fd"))
+    }
+
+    private var endpointIssue: String? {
+        guard let c = URLComponents(string: targetEndpoint),
+              let host = c.host?.lowercased(), !host.isEmpty,
+              c.user == nil, c.password == nil, c.query == nil, c.fragment == nil else {
+            return "Use a complete server URL without a password, query or fragment."
+        }
+        if host == "example.com" || host.hasSuffix(".example") {
+            return "Replace the example URL with your server address."
+        }
+        if c.scheme?.lowercased() == "https" { return nil }
+        if c.scheme?.lowercased() == "http" && isLocal && isPrivateHost(host) && !effectiveKeyPresent { return nil }
+        return "Use HTTPS. Unencrypted HTTP is only for local model presets without credentials."
+    }
+
+    private var connection: Agent {
+        Agent(id: existing?.id ?? UUID(), preset: preset.id,
+              name: name.trimmingCharacters(in: .whitespacesAndNewlines),
+              endpoint: targetEndpoint, wire: preset.wire,
+              model: model.trimmingCharacters(in: .whitespacesAndNewlines),
+              role: role.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    ? "Specialist" : role.trimmingCharacters(in: .whitespacesAndNewlines),
+              bearer: bearer)
+    }
+
+    private var connectable: Bool { endpointIssue == nil && (keyOptional || effectiveKeyPresent) }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                providerSection
+                credentialSection
+                if preset.id == "antigravity" {
+                    Section("Google account setup") {
+                        Text("This preset connects to a private bridge you operate. Sign in to Google inside the official Antigravity runtime on that host. Synapse does not bundle a bridge or receive your Google credentials.")
+                        Link("Antigravity setup guide", destination: URL(string: "https://antigravity.google/docs/install/")!)
+                    }.font(.footnote)
+                }
+                if preset.id == "copilot" {
+                    Section("Copilot connection") {
+                        Text("Requires your own authorized runtime bridge. GitHub account sign-in is not built into this app.")
+                    }.font(.footnote)
+                }
+                modelSection
+                Section {
+                    if !feedback.isEmpty {
+                        Text(feedback).font(.footnote).foregroundStyle(.secondary)
+                    }
+                    if let issue = endpointIssue {
+                        Text(issue).font(.footnote).foregroundStyle(.orange)
+                    }
+                }
+            }
+            .navigationTitle(existing == nil ? "Connect provider" : "Edit connection")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { discovery?.cancel(); dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save", action: save)
+                        .disabled(!connectable || connection.name.isEmpty || connection.model.isEmpty || busy)
+                }
+            }
+            .onAppear {
+                if let existing {
+                    do { hasStoredKey = !(try Secrets.load(existing.id)).isEmpty }
+                    catch { feedback = error.localizedDescription }
+                }
+            }
+            .onDisappear { discovery?.cancel() }
+            .sheet(isPresented: $showOpenRouter) {
+                OpenRouterLoginSheet { token in
+                    guard preset.id == "openrouter", targetEndpoint == preset.endpoint else {
+                        throw CoreError("OpenRouter sign-in can only be used with the official OpenRouter connection.")
+                    }
+                    key = token
+                    clearStoredKey = false
+                    usingOpenRouterLogin = true
+                    feedback = "OpenRouter authorized. Choose a model and save the connection."
+                }
+            }
+        }
+    }
+
+    private var providerSection: some View {
+        Section("Provider") {
+            if existing == nil {
+                Picker("Service", selection: Binding(get: { preset.id }, set: choose)) {
+                    ForEach(Preset.all) { Text($0.name).tag($0.id) }
+                }
+            } else {
+                LabeledContent("Service", value: preset.name)
+            }
+            TextField("Display name", text: $name)
+            if customEndpointAllowed {
+                TextField("Server URL", text: $endpoint)
+                    .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
+                    .onChange(of: endpoint) { old, new in
+                        resetDiscovery()
+                        if URLComponents(string: old)?.host != URLComponents(string: new)?.host {
+                            key = ""
+                            clearStoredKey = false
+                        }
+                    }
+                if isLocal {
+                    Text("localhost refers to this iPhone. For another device, use its reachable server address. Don’t send sensitive prompts over plain HTTP.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+            } else {
+                LabeledContent("Server") {
+                    Text(URL(string: targetEndpoint)?.host ?? targetEndpoint)
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+        }.disabled(busy)
+    }
+
+    private var credentialSection: some View {
+        Section("Credential") {
+            SecureField(isBridge ? "Bridge access token" : "API key", text: $key)
+                .textInputAutocapitalization(.never).autocorrectionDisabled()
+            PasteButton(payloadType: String.self) { values in
+                if let value = values.first {
+                    key = value.trimmingCharacters(in: .whitespacesAndNewlines)
+                    usingOpenRouterLogin = false
+                    clearStoredKey = false
+                    resetDiscovery()
+                }
+            }
+            .labelStyle(.titleAndIcon)
+            if preset.id == "openrouter" {
+                Button("Sign in with OpenRouter", systemImage: "person.badge.key") { showOpenRouter = true }
+                if usingOpenRouterLogin {
+                    Text("Browser authorization will be saved to Keychain with this connection.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+            }
+            if canReuseKey && hasStoredKey {
+                Text(trimmedKey.isEmpty ? "Leave blank to keep the saved key." : "Saving will replace the existing key.")
+                    .font(.footnote).foregroundStyle(.secondary)
+                if keyOptional && trimmedKey.isEmpty {
+                    Toggle("Remove saved credential", isOn: $clearStoredKey)
+                }
+            } else if hasStoredKey && customEndpointAllowed && !canReuseKey {
+                Text("The old credential won’t be sent to a different server address.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            } else if trimmedKey.isEmpty {
+                Text(keyOptional ? "Leave blank for a server that doesn’t require a key." : "Paste the API key from this provider, not your account password.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+            if customEndpointAllowed && (preset.wire == .anthropic || preset.wire == .gemini) {
+                Toggle("Use bearer authorization", isOn: $bearer)
+            }
+        }.disabled(busy)
+    }
+
+    private var modelSection: some View {
+        Section("Model") {
+            TextField("Model ID", text: $model)
+                .textInputAutocapitalization(.never).autocorrectionDisabled()
+            if !results.isEmpty {
+                let shown = Array(results.prefix(250))
+                Picker("Discovered models", selection: $model) {
+                    if !shown.contains(model) {
+                        Text(model.isEmpty ? "Choose a model" : "Manual: \(model)").tag(model)
+                    }
+                    ForEach(shown, id: \.self) { Text($0).tag($0) }
+                }
+            }
+            if busy {
+                Button("Cancel discovery", role: .cancel) { discovery?.cancel() }
+            } else {
+                Button("Discover models", systemImage: "sparkle.magnifyingglass", action: discover)
+                    .disabled(!connectable)
+            }
+            TextField("Team role", text: $role)
+        }
+    }
+
+    private func choose(_ id: String) {
+        guard !busy, preset.id != id, let candidate = Preset.all.first(where: { $0.id == id }) else { return }
+        preset = candidate
+        endpoint = candidate.endpoint
+        name = candidate.name
+        model = Self.defaultModel(candidate.id)
+        key = ""
+        bearer = false
+        clearStoredKey = false
+        usingOpenRouterLogin = false
+        resetDiscovery()
+    }
+
+    private func resetDiscovery() { results = []; feedback = "" }
+
+    private func discover() {
+        let agent = connection
+        let entered = trimmedKey
+        let reuse = canReuseKey && hasStoredKey && !clearStoredKey
+        busy = true
+        results = []
+        feedback = "Checking available models…"
+        discovery = Task {
+            defer { busy = false; discovery = nil }
+            do {
+                let models = try await HTTPClient(key: { id in
+                    if !entered.isEmpty { return entered }
+                    return reuse ? try Secrets.load(id) : ""
+                }).models(agent)
+                try Task.checkCancellation()
+                results = Array(Set(models)).sorted()
+                feedback = results.isEmpty
+                    ? "No models were listed. Enter the model ID manually."
+                    : "\(results.count) models found."
+            } catch {
+                feedback = Task.isCancelled ? "Discovery canceled." : error.localizedDescription
+            }
+        }
+    }
+
+    private func save() {
+        guard connectable else { return }
+        do {
+            let replacement: String?
+            if !trimmedKey.isEmpty {
+                replacement = trimmedKey
+            } else if clearStoredKey || !canReuseKey {
+                replacement = ""
+            } else {
+                replacement = nil
+            }
+            try w.save(connection, replacement: replacement)
+            key = ""
+            dismiss()
+        } catch {
+            feedback = error.localizedDescription
+        }
+    }
+}

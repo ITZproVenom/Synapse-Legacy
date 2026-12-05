@@ -1,0 +1,134 @@
+name: iOS CI
+
+'on':
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+    paths:
+      - 'App/**'
+      - 'Sources/**'
+      - 'Tests/**'
+      - 'Package.swift'
+      - 'Package.resolved'
+      - 'project.yml'
+      - '.github/workflows/build.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: synapse-ios-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Test and build Synapse
+    runs-on: macos-15
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: bash
+    env:
+      DERIVED_DATA: ${{ runner.temp }}/synapse-derived
+      OUTPUT_DIR: ${{ runner.temp }}/synapse-artifacts
+
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Show compiler and SDK versions
+        run: |
+          xcodebuild -version
+          swift --version
+          xcodebuild -showsdks
+
+      - name: Test the core Swift package
+        run: swift test
+
+      - name: Generate the Xcode project
+        run: |
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen
+          fi
+          xcodegen --version
+          xcodegen generate --spec project.yml
+
+      - name: Compile and launch on an iPhone simulator
+        run: |
+          mkdir -p "$OUTPUT_DIR"
+          SIMULATOR_ID="$(
+            xcrun simctl list devices available -j | python3 -c '
+          import json
+          import sys
+
+          prefix = "com.apple.CoreSimulator.SimRuntime.iOS-"
+          devices = json.load(sys.stdin)["devices"]
+          runtimes = sorted(
+              (name for name in devices if name.startswith(prefix)),
+              key=lambda name: tuple(map(int, name[len(prefix):].split("-"))),
+              reverse=True,
+          )
+          for name in runtimes:
+              phones = [
+                  device for device in devices[name]
+                  if device.get("isAvailable", False) and device["name"].startswith("iPhone")
+              ]
+              if phones:
+                  print(phones[0]["udid"])
+                  sys.exit(0)
+          sys.exit("No available iPhone simulator found on this runner.")
+          '
+          )"
+          xcodebuild -project Synapse.xcodeproj -scheme Synapse \
+            -configuration Debug -sdk iphonesimulator \
+            -destination "platform=iOS Simulator,id=$SIMULATOR_ID" \
+            -derivedDataPath "$DERIVED_DATA" CODE_SIGNING_ALLOWED=NO build
+
+          trap 'xcrun simctl shutdown "$SIMULATOR_ID" >/dev/null 2>&1 || true' EXIT
+          xcrun simctl bootstatus "$SIMULATOR_ID" -b
+          APP="$DERIVED_DATA/Build/Products/Debug-iphonesimulator/Synapse.app"
+          BUNDLE_ID="$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$APP/Info.plist")"
+          xcrun simctl install "$SIMULATOR_ID" "$APP"
+          LAUNCH="$(xcrun simctl launch "$SIMULATOR_ID" "$BUNDLE_ID")"
+          printf '%s\n' "$LAUNCH"
+          PID="${LAUNCH##*: }"
+          [[ "$PID" =~ ^[0-9]+$ ]]
+          sleep 3
+          kill -0 "$PID"
+          xcrun simctl io "$SIMULATOR_ID" screenshot "$OUTPUT_DIR/Synapse-simulator.png"
+
+      - name: Build an unsigned iPhone app
+        run: |
+          xcodebuild -project Synapse.xcodeproj -scheme Synapse \
+            -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \
+            -derivedDataPath "$DERIVED_DATA" CODE_SIGNING_ALLOWED=NO build
+
+      - name: Verify and package the unsigned IPA
+        run: |
+          APP="$DERIVED_DATA/Build/Products/Release-iphoneos/Synapse.app"
+          EXECUTABLE="$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$APP/Info.plist")"
+          test -x "$APP/$EXECUTABLE"
+          xcrun lipo -verify_arch arm64 "$APP/$EXECUTABLE"
+          test ! -e "$APP/embedded.mobileprovision"
+
+          STAGING="$(mktemp -d "$RUNNER_TEMP/synapse-ipa.XXXXXX")"
+          trap 'rm -rf "$STAGING"' EXIT
+          mkdir -p "$STAGING/Payload"
+          ditto "$APP" "$STAGING/Payload/Synapse.app"
+          (cd "$STAGING" && zip -qr "$OUTPUT_DIR/Synapse-unsigned.ipa" Payload)
+          unzip -tq "$OUTPUT_DIR/Synapse-unsigned.ipa"
+          unzip -p "$OUTPUT_DIR/Synapse-unsigned.ipa" Payload/Synapse.app/Info.plist \
+            > "$STAGING/Archived-Info.plist"
+          plutil -lint "$STAGING/Archived-Info.plist"
+          (cd "$OUTPUT_DIR" && shasum -a 256 Synapse-unsigned.ipa > Synapse-unsigned.ipa.sha256)
+
+      - name: Upload the IPA and simulator screenshot
+        uses: actions/upload-artifact@v7
+        with:
+          name: Synapse-iOS
+          path: ${{ env.OUTPUT_DIR }}/
+          if-no-files-found: error
+          retention-days: 7
