@@ -30,14 +30,15 @@ jobs:
     defaults:
       run:
         shell: bash
-    env:
-      DERIVED_DATA: ${{ runner.temp }}/synapse-derived
-      OUTPUT_DIR: ${{ runner.temp }}/synapse-artifacts
-
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
+
+      - name: Set build paths
+        run: |
+          printf 'DERIVED_DATA=%s/synapse-derived\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
+          printf 'OUTPUT_DIR=%s/synapse-artifacts\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
 
       - name: Show compiler and SDK versions
         run: |
