@@ -239,41 +239,34 @@ private extension Mode {
 private struct WorkspaceHero: View {
     let hasModels: Bool
     let start: () -> Void
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 15) {
+        VStack(alignment: .leading, spacing: 12) {
             Image(systemName: "point.3.connected.trianglepath.dotted")
-                .font(.system(size: 44, weight: .light))
-                .foregroundStyle(cyan)
+                .font(.title2)
+                .foregroundStyle(Color.accentColor)
                 .accessibilityHidden(true)
-            Text("S Y N A P S E   /   W O R K S P A C E")
-                .font(.caption2.monospaced().weight(.semibold))
-                .foregroundStyle(accent)
-                .accessibilityHidden(true)
-            Text("Many minds.\nOne direction.")
-                .font(.system(.largeTitle, design: .rounded, weight: .black))
+            Text("Many minds. One direction.")
+                .font(.largeTitle.weight(.semibold))
                 .accessibilityAddTraits(.isHeader)
-            Text("Bring your own models and put them to work together.")
-                .font(.subheadline).foregroundStyle(.secondary)
+            Text("Give one model a task, or bring a team together to solve it.")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
             Button(action: start) {
                 Label(hasModels ? "Assemble your team" : "Connect a model",
-                      systemImage: hasModels ? "person.2" : "plus.circle")
+                      systemImage: hasModels ? "person.2" : "plus")
             }
             .buttonStyle(.borderedProminent)
-            .foregroundStyle(.black)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(24)
-        .background {
-            RoundedRectangle(cornerRadius: 26).fill(LinearGradient(
-                colors: [Color(red: 0.16, green: 0.13, blue: 0.27), panel, canvas],
-                startPoint: .topTrailing, endPoint: .bottomLeading))
-        }
-        .overlay { RoundedRectangle(cornerRadius: 26).strokeBorder(accent.opacity(0.25)) }
+        .padding(.vertical, 18)
     }
 }
 
 struct ChatView: View {
     @EnvironmentObject private var w: Workspace
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var prompt = ""
     @State private var showActivity = false
     @State private var confirmClear = false
@@ -283,50 +276,47 @@ struct ChatView: View {
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 0) {
-                ScrollViewReader { proxy in
-                    ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 14) {
-                            if w.messages.isEmpty {
-                                WorkspaceHero(hasModels: !w.agents.isEmpty,
-                                              start: w.agents.isEmpty ? openProviders : openCollective)
-                            }
-                            ForEach(w.messages.indices, id: \.self) { index in message(w.messages[index]) }
-                            if !w.events.isEmpty { activity }
-                            if w.running {
-                                HStack(spacing: 9) {
-                                    ProgressView().controlSize(.small)
-                                    Text(w.stopping ? "Stopping…" : "Models are working…")
-                                }.font(.footnote).foregroundStyle(.secondary)
-                            } else if w.endedEarly {
-                                Label("Stopped. Completed replies are still in activity.", systemImage: "pause.circle")
-                                    .font(.footnote).foregroundStyle(.secondary)
-                            }
-                            if let error = w.error {
-                                Label(error, systemImage: "exclamationmark.triangle")
-                                    .font(.footnote).foregroundStyle(.orange)
-                            }
-                            Color.clear.frame(height: 1).id("latest")
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 14) {
+                        if w.messages.isEmpty {
+                            WorkspaceHero(hasModels: !w.agents.isEmpty,
+                                          start: w.agents.isEmpty ? openProviders : openCollective)
                         }
-                        .padding()
+                        ForEach(w.messages.indices, id: \.self) { index in message(w.messages[index]) }
+                        if !w.events.isEmpty { activity }
+                        if w.running {
+                            HStack(spacing: 9) {
+                                ProgressView().controlSize(.small)
+                                Text(w.stopping ? "Stopping…" : "Models are working…")
+                            }.font(.footnote).foregroundStyle(.secondary)
+                        } else if w.endedEarly {
+                            Label("Stopped. Completed replies are still in activity.", systemImage: "pause.circle")
+                                .font(.footnote).foregroundStyle(.secondary)
+                        }
+                        if let error = w.error {
+                            Label(error, systemImage: "exclamationmark.triangle")
+                                .font(.footnote).foregroundStyle(.orange)
+                        }
+                        Color.clear.frame(height: 1).id("latest")
                     }
-                    .scrollDismissesKeyboard(.interactively)
-                    .onChange(of: w.events.count) { _, _ in
-                        if showActivity && !composing { proxy.scrollTo("latest", anchor: .bottom) }
-                    }
-                    .onChange(of: w.messages.count) { _, _ in
-                        proxy.scrollTo("latest", anchor: .bottom)
-                    }
-                    .onChange(of: w.running) { _, _ in
-                        if !composing { proxy.scrollTo("latest", anchor: .bottom) }
-                    }
-                    .onAppear {
-                        if !w.messages.isEmpty { proxy.scrollTo("latest", anchor: .bottom) }
-                    }
+                    .padding()
                 }
-                composer
+                .scrollDismissesKeyboard(.interactively)
+                .onChange(of: w.events.count) { _, _ in
+                    if showActivity && !composing { proxy.scrollTo("latest", anchor: .bottom) }
+                }
+                .onChange(of: w.messages.count) { _, _ in
+                    proxy.scrollTo("latest", anchor: .bottom)
+                }
+                .onChange(of: w.running) { _, _ in
+                    if !composing { proxy.scrollTo("latest", anchor: .bottom) }
+                }
+                .onAppear {
+                    if !w.messages.isEmpty { proxy.scrollTo("latest", anchor: .bottom) }
+                }
             }
-            .background(canvas.ignoresSafeArea())
+            .safeAreaInset(edge: .bottom, spacing: 0) { composer }
             .navigationTitle("Synapse")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -348,12 +338,17 @@ struct ChatView: View {
         let isMine = m.role == "user"
         return VStack(alignment: .leading, spacing: 8) {
             Label(isMine ? "You" : "Synapse", systemImage: isMine ? "person.circle" : "sparkle")
-                .font(.caption.bold()).foregroundStyle(isMine ? Color.secondary : cyan)
+                .font(.caption.bold()).foregroundStyle(.secondary)
             Text(m.content).textSelection(.enabled)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(15)
-        .background(isMine ? accent.opacity(0.13) : panel, in: RoundedRectangle(cornerRadius: 18))
+        .padding(isMine ? 12 : 0)
+        .background {
+            if isMine {
+                RoundedRectangle(cornerRadius: 16)
+                    .fill(Color(uiColor: .secondarySystemBackground))
+            }
+        }
     }
 
     private var activity: some View {
@@ -361,7 +356,7 @@ struct ChatView: View {
             ForEach(w.events) { event in
                 VStack(alignment: .leading, spacing: 5) {
                     Text("\(event.agent) · \(event.phase)")
-                        .font(.caption.bold()).foregroundStyle(event.phase == "Error" ? .orange : accent)
+                        .font(.caption.bold()).foregroundStyle(.secondary)
                     Text(event.text).font(.subheadline).textSelection(.enabled)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -371,50 +366,101 @@ struct ChatView: View {
             Label("Collective activity · \(w.events.count)", systemImage: "waveform.path")
                 .font(.subheadline.bold())
         }
-        .padding(15)
-        .background(panel, in: RoundedRectangle(cornerRadius: 18))
+        .padding(.vertical, 8)
     }
 
     private var composer: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Menu {
-                    Picker("Mode", selection: $w.mode) {
-                        ForEach(Mode.allCases, id: \.self) { Text($0.displayName).tag($0) }
-                    }
-                } label: {
-                    Label(w.mode.displayName, systemImage: "circle.hexagongrid").font(.subheadline.bold())
+        VStack(alignment: .leading, spacing: 8) {
+            if typeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: 4) { modeMenu; teamButton }
+            } else {
+                ViewThatFits(in: .horizontal) {
+                    HStack { modeMenu; Spacer(minLength: 12); teamButton }
+                    VStack(alignment: .leading, spacing: 4) { modeMenu; teamButton }
                 }
-                .disabled(w.running)
-                Spacer()
-                Button(action: w.agents.isEmpty ? openProviders : openCollective) {
-                    Text(w.team.isEmpty ? "Select models" : "\(w.team.count) selected")
-                        .font(.caption.weight(.semibold))
-                }.disabled(w.running)
             }
             Text(w.mode == .solo
                  ? "Your task is sent to the first selected model."
                  : "Selected providers receive your task and may see each other’s replies.")
                 .font(.caption2).foregroundStyle(.secondary)
-            HStack(alignment: .bottom, spacing: 10) {
+            HStack(alignment: .bottom, spacing: 8) {
                 TextField("Give your collective a task…", text: $prompt, axis: .vertical)
-                    .lineLimit(1...5).focused($composing)
-                    .padding(12).background(canvas, in: RoundedRectangle(cornerRadius: 14))
-                Button {
-                    if w.running { w.stop() }
-                    else if w.send(prompt) { prompt = ""; composing = false }
-                } label: {
-                    Image(systemName: w.running ? "stop.fill" : "arrow.up")
-                        .font(.system(size: 17, weight: .bold))
-                        .frame(width: 46, height: 46)
-                        .background(accent, in: Circle()).foregroundStyle(.black)
-                }
-                .accessibilityLabel(w.running ? "Stop current run" : "Send task")
-                .disabled(w.stopping || (!w.running && (w.team.isEmpty ||
-                          prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)))
+                    .lineLimit(1...5)
+                    .focused($composing)
+                    .padding(12)
+                    .frame(minHeight: 44)
+                    .background(Color(uiColor: .secondarySystemBackground),
+                                in: RoundedRectangle(cornerRadius: 16))
+                sendButton
             }
         }
-        .padding(14).background(panel)
+        .padding(12)
+        .background {
+            let shape = RoundedRectangle(cornerRadius: 24)
+            if reduceTransparency {
+                shape.fill(Color(uiColor: .systemBackground))
+                    .overlay { shape.strokeBorder(Color(uiColor: .separator)) }
+            } else {
+                shape.fill(.regularMaterial)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+    }
+
+    private var modeMenu: some View {
+        Menu {
+            Picker("Mode", selection: $w.mode) {
+                ForEach(Mode.allCases, id: \.self) { Text($0.displayName).tag($0) }
+            }
+        } label: {
+            Label(w.mode.displayName, systemImage: "circle.hexagongrid")
+                .font(.subheadline.weight(.semibold))
+                .fixedSize(horizontal: true, vertical: false)
+                .frame(minHeight: 44)
+        }
+        .accessibilityLabel("Mode")
+        .accessibilityValue(w.mode.displayName)
+        .disabled(w.running)
+    }
+
+    private var teamButton: some View {
+        Button(action: w.agents.isEmpty ? openProviders : openCollective) {
+            Text(w.team.isEmpty ? "Select models" : "\(w.team.count) selected")
+                .font(.subheadline.weight(.semibold))
+                .frame(minHeight: 44)
+        }
+        .disabled(w.running)
+    }
+
+    private var sendButton: some View {
+        let button = Button {
+            if w.running { w.stop() }
+            else if w.send(prompt) { prompt = ""; composing = false }
+        } label: {
+            Image(systemName: w.running ? "stop.fill" : "arrow.up")
+                .font(.body.weight(.semibold))
+                .frame(minWidth: 44, minHeight: 44)
+        }
+        .buttonBorderShape(.circle)
+        .accessibilityLabel(w.running ? "Stop current run" : "Send task")
+        .disabled(w.stopping || (!w.running && (w.team.isEmpty ||
+                  prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)))
+
+        return styledSendButton(button)
+    }
+
+    @ViewBuilder
+    private func styledSendButton<Content: View>(_ button: Content) -> some View {
+#if compiler(>=6.2)
+        if #available(iOS 26.0, *), !reduceTransparency {
+            button.buttonStyle(.glassProminent)
+        } else {
+            button.buttonStyle(.borderedProminent)
+        }
+#else
+        button.buttonStyle(.borderedProminent)
+#endif
     }
 }
 
