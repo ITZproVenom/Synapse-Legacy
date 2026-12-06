@@ -246,6 +246,32 @@ final class HTTPClientTests: XCTestCase {
         }
     }
 
+    func testProviderRedirectIsRejectedEvenWithSuccessShapedBody() async throws {
+        let target = agent(.openAI)
+        let targetID = target.id
+        let marker = "synthetic-redirect-credential"
+        let client = HTTPClient(key: { id in
+            XCTAssertEqual(id, targetID)
+            return marker
+        }) { request in
+            let url = try XCTUnwrap(request.url)
+            XCTAssertEqual(url.host, "example.com")
+            XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer \(marker)")
+            let redirect = try XCTUnwrap(HTTPURLResponse(
+                url: url, statusCode: 307, httpVersion: "HTTP/1.1",
+                headerFields: ["Location": "https://other.example.org/v1/chat/completions"]
+            ))
+            return (Data(#"{"choices":[{"message":{"content":"redirect body must stay hidden"}}]}"#.utf8), redirect)
+        }
+        do {
+            _ = try await client.complete(target, messages: conversation, maxTokens: 32)
+            XCTFail("A redirect must not become a model response")
+        } catch {
+            XCTAssertEqual(error.localizedDescription,
+                           "The provider redirected the request. Use the final HTTPS base URL instead.")
+        }
+    }
+
     func testRateLimitDoesNotRevealUpstreamBody() async throws {
         let client = HTTPClient(key: { _ in "test" }) { request in
             try self.response(request, status: 429, json: #"{"error":"sensitive output"}"#)
