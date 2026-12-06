@@ -174,6 +174,22 @@ jobs:
           unzip -p "$OUTPUT_DIR/Synapse-unsigned.ipa" Payload/Synapse.app/Info.plist \
             > "$STAGING/Archived-Info.plist"
           plutil -lint "$STAGING/Archived-Info.plist"
+          python3 - "$STAGING/Archived-Info.plist" <<'PY'
+          import plistlib
+          import sys
+
+          with open(sys.argv[1], "rb") as file:
+              ats = plistlib.load(file)["NSAppTransportSecurity"]
+          assert all(not ats.get(key, False) for key in (
+              "NSAllowsArbitraryLoads",
+              "NSAllowsArbitraryLoadsForMedia",
+              "NSAllowsArbitraryLoadsInWebContent",
+          )), "ATS must not permit arbitrary loads"
+          assert ats["NSExceptionDomains"] == {
+              host: {"NSExceptionAllowsInsecureHTTPLoads": True}
+              for host in ("127.0.0.1", "::1")
+          }, "Unexpected ATS domain exception in archived IPA"
+          PY
           (cd "$OUTPUT_DIR" && shasum -a 256 Synapse-unsigned.ipa > Synapse-unsigned.ipa.sha256)
 
       - name: Upload the IPA and simulator screenshots
