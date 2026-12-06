@@ -20,7 +20,9 @@ struct TerminalSetupView: View {
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .keyboardType(.URL)
+                    .submitLabel(.next)
                     .focused($focusedField, equals: .host)
+                    .onSubmit { focusedField = .port }
                     .accessibilityIdentifier("terminal.host")
                 TextField("Port", text: $port)
                     .keyboardType(.numberPad)
@@ -31,7 +33,9 @@ struct TerminalSetupView: View {
                 TextField("SHA256:…", text: $fingerprint)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
+                    .submitLabel(.go)
                     .focused($focusedField, equals: .fingerprint)
+                    .onSubmit(validate)
                     .accessibilityLabel("Host key fingerprint")
                     .accessibilityIdentifier("terminal.fingerprint")
             } header: {
@@ -66,6 +70,15 @@ struct TerminalSetupView: View {
         .navigationTitle("SSH setup preview")
         .navigationBarTitleDisplayMode(.inline)
         .scrollDismissesKeyboard(.interactively)
+        .toolbar {
+            ToolbarItemGroup(placement: .keyboard) {
+                if focusedField == .port {
+                    Spacer()
+                    Button("Next") { focusedField = .fingerprint }
+                        .accessibilityIdentifier("terminal.nextFingerprint")
+                }
+            }
+        }
         .onChange(of: host) { _, _ in result = nil }
         .onChange(of: port) { _, _ in result = nil }
         .onChange(of: fingerprint) { _, _ in result = nil }
