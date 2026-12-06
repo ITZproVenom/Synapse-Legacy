@@ -8,9 +8,9 @@ Synapse is a native iOS 17+ workspace for bringing your own AI providers and let
 
 1. Open **Providers**. Choose a provider and save its API key, or use **Sign in with OpenRouter** for provider-authorized browser sign-in.
 2. Add or select the models in **Collective**. The first model leads the team.
-3. Open the workspace and choose **Solo**, **Parallel**, **Council**, or **Autonomous**. The last mode lets a model plan a bounded round of text work, not run commands or take external actions.
+3. Open the workspace and choose **Solo**, **Parallel**, **Council**, or **Planner**. The last mode lets a model plan a bounded round of text work, not run commands or take external actions.
 
-Keys stay in the iPhone Keychain. Model prompts, and peer answers when a mode uses them, go to the selected provider endpoints. Check the destinations before sending sensitive material; providers may charge per request. Unencrypted HTTP is limited to keyless loopback on this device. Other model servers, including those on your Wi-Fi network, require HTTPS. Live provider access depends on your account and models.
+Saved credentials stay in this iPhone’s Keychain, and saved conversation history is encrypted on the device. Open **Sending details** to see which model endpoints may receive your prompt or peer answers. Sharing recent history is off by default and applies to one task at a time. HTTPS protects traffic, but the receiving provider can read what you send and may charge per request. Unencrypted HTTP is limited to keyless loopback on this device. Other model servers, including those on your Wi-Fi network, require HTTPS. Live provider access depends on your account and models.
 
 - [How models work together](docs/COLLECTIVE.md)
 - [Provider coverage and supported authentication](docs/PROVIDERS.md)
@@ -20,4 +20,4 @@ Keys stay in the iPhone Keychain. Model prompts, and peer answers when a mode us
 
 ## Development
 
-Use a feature branch and pull request for every code change. GitHub Actions tests the Swift package, launches the app in an iPhone simulator, and produces an **unsigned** iPhone IPA when the build passes. A passing simulator check is not a real-device or live-provider test. Do not commit credentials, device data, signing assets, or generated build output.
+For proposed contributions, open a pull request. GitHub Actions runs the Swift and iPhone simulator tests. Successful builds on `main` upload an **unsigned** development IPA and simulator screenshots as Actions artifacts, not releases. A passing simulator check is not a real-device or live-provider test. Do not commit credentials, device data, signing assets, or generated build output.
