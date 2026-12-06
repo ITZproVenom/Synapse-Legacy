@@ -203,6 +203,8 @@ final class CoreTests: XCTestCase {
         agent.endpoint = "https://example.com"
         XCTAssertThrowsError(try HTTPClient(key: { _ in "test-key\r\nInjected: yes" }).request(agent, path: "models"))
         agent.endpoint = "http://192.168.0.1/v1"
+        XCTAssertThrowsError(try HTTPClient(key: { _ in "" }).request(agent, path: "models"))
+        agent.endpoint = "http://127.0.0.1/v1"
         XCTAssertNoThrow(try HTTPClient(key: { _ in "" }).request(agent, path: "models"))
     }
 
