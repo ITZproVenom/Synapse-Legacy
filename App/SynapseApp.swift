@@ -358,6 +358,7 @@ struct ChatView: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var prompt = ""
     @State private var showActivity = false
+    @State private var showSendDetails = false
     @State private var confirmClear = false
     @FocusState private var composing: Bool
     let openProviders: () -> Void
@@ -407,6 +408,7 @@ struct ChatView: View {
                 }
             }
             .safeAreaInset(edge: .bottom, spacing: 0) { composer }
+            .sheet(isPresented: $showSendDetails) { sendDetails }
             .navigationTitle("Synapse")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -480,10 +482,16 @@ struct ChatView: View {
                     VStack(alignment: .leading, spacing: 4) { modeMenu; teamButton }
                 }
             }
-            Text(w.mode == .solo
-                 ? "Your task is sent to the first selected model."
-                 : "Selected providers receive your task and may see each other’s replies.")
-                .font(.caption2).foregroundStyle(.secondary)
+            Button {
+                showSendDetails = true
+            } label: {
+                Label(recipientSummary, systemImage: "info.circle")
+                    .font(.footnote.weight(.medium))
+                    .lineLimit(2)
+                    .frame(minHeight: 44, alignment: .leading)
+            }
+            .accessibilityIdentifier("workspace.sendDetails")
+            .accessibilityHint("Shows where your task and conversation data can go")
             HStack(alignment: .bottom, spacing: 8) {
                 TextField("Give your collective a task…", text: $prompt, axis: .vertical)
                     .lineLimit(1...5)
@@ -508,6 +516,62 @@ struct ChatView: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
+    }
+
+    private var recipients: [Agent] {
+        let team = w.team
+        return w.mode == .solo ? Array(team.prefix(1)) : team
+    }
+
+    private var recipientSummary: String {
+        switch recipients.count {
+        case 0: return "Sending details · no model selected"
+        case 1: return "Sends to \(recipients[0].name)"
+        default: return "May send to \(recipients.count) models"
+        }
+    }
+
+    private var sendDetails: some View {
+        NavigationStack {
+            List {
+                Section("Possible recipients") {
+                    if recipients.isEmpty {
+                        Text("No receiving connection selected.")
+                            .foregroundStyle(.secondary)
+                    }
+                    ForEach(recipients) { agent in
+                        let endpoint = URLComponents(string: agent.endpoint)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(agent.name).font(.headline)
+                            Text(endpoint?.host ?? "Host unavailable")
+                                .font(.subheadline).foregroundStyle(.secondary)
+                            Text(endpoint?.scheme?.lowercased() == "https"
+                                 ? "HTTPS" : "Connection not protected by HTTPS")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                        .accessibilityElement(children: .combine)
+                    }
+                }
+                Section("What can be sent") {
+                    Text(w.includeHistory
+                         ? "Your task and eligible recent conversation history."
+                         : "Your task. Recent conversation history sharing is off.")
+                    if w.mode != .solo {
+                        Text("Models may also receive work from other models in this run.")
+                    }
+                }
+                Section("What encryption protects") {
+                    Text("Saved history is encrypted on this iPhone. HTTPS protects data in transit, but the receiving provider or server can read and process it. Cloud chats are not end-to-end encrypted.")
+                }
+            }
+            .navigationTitle("Sending details")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { showSendDetails = false }
+                }
+            }
+        }
     }
 
     private var modeMenu: some View {
