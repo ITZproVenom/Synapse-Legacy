@@ -5,8 +5,6 @@ import UIKit
 /// or changes the selected team just by showing the onboarding.
 struct WorkspaceOnboarding: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var diagramReady = false
     let hasModels: Bool
     let openSetup: () -> Void
 
@@ -27,33 +25,7 @@ struct WorkspaceOnboarding: View {
 
     private var introduction: some View {
         VStack(spacing: 10) {
-            GeometryReader { layout in
-                let width = layout.size.width
-                let height = layout.size.height
-                let points = [CGPoint(x: width * 0.16, y: height * 0.70),
-                              CGPoint(x: width * 0.50, y: height * 0.23),
-                              CGPoint(x: width * 0.84, y: height * 0.70)]
-                let revealed = reduceMotion || diagramReady
-                ZStack {
-                    Path { path in
-                        path.addLines([points[0], points[1], points[2], points[0]])
-                    }
-                    .trim(from: 0, to: revealed ? 1 : 0)
-                    .stroke(Color.accentColor.opacity(0.48), style: StrokeStyle(lineWidth: 2, lineCap: .round))
-                    ForEach(points.indices, id: \.self) { index in
-                        Circle()
-                            .fill(Color.accentColor)
-                            .frame(width: index == 1 ? 23 : 16, height: index == 1 ? 23 : 16)
-                            .overlay {
-                                Circle().strokeBorder(.white.opacity(0.65), lineWidth: 1.5)
-                            }
-                            .scaleEffect(revealed ? 1 : 0.55)
-                            .position(points[index])
-                    }
-                }
-            }
-            .frame(width: 180, height: 70)
-            .accessibilityHidden(true)
+            SynapseOpeningMark()
 
             Text("Many minds. One direction.")
                 .font(.largeTitle.bold())
@@ -68,11 +40,6 @@ struct WorkspaceOnboarding: View {
         }
         .frame(maxWidth: .infinity)
         .padding(.horizontal, 8)
-        .onAppear {
-            guard !diagramReady else { return }
-            if reduceMotion { diagramReady = true }
-            else { withAnimation(.easeOut(duration: 0.7)) { diagramReady = true } }
-        }
     }
 
     private var hero: some View {
