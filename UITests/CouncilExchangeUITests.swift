@@ -111,6 +111,9 @@ final class CouncilExchangeUITests: XCTestCase {
         if captureAppearance { capture("Collective with two models", in: app) }
         app.tabBars.buttons["Workspace"].tap()
         XCTAssertTrue(app.buttons["2 selected"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Start a task"].exists)
+        XCTAssertFalse(app.buttons["Choose models"].exists)
+        if captureAppearance { capture("Workspace ready for a task", in: app) }
         let composer = app.descendants(matching: .any).matching(identifier: "workspace.composer").firstMatch
         XCTAssertTrue(composer.waitForExistence(timeout: 5))
         composer.tap()

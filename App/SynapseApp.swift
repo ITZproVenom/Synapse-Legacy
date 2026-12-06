@@ -326,30 +326,35 @@ private extension Mode {
     }
 }
 
-private struct WorkspaceHero: View {
+private struct WorkspaceStart: View {
     let hasModels: Bool
+    let hasTeam: Bool
     let start: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Image(systemName: "point.3.connected.trianglepath.dotted")
-                .font(.title2)
+        VStack(alignment: .leading, spacing: 10) {
+            Image(systemName: hasTeam ? "text.bubble" : "point.3.connected.trianglepath.dotted")
+                .font(.title3)
                 .foregroundStyle(Color.accentColor)
                 .accessibilityHidden(true)
-            Text("Many minds. One direction.")
-                .font(.largeTitle.weight(.semibold))
+            Text(hasTeam ? "Start a task" : (hasModels ? "Choose your models" : "Start with a model"))
+                .font(.title2.weight(.semibold))
                 .accessibilityAddTraits(.isHeader)
-            Text("Give one model a task, or bring a team together to solve it.")
+            Text(hasTeam ? "Write a prompt below. You can review who receives it before sending."
+                 : (hasModels ? "Select one model or build a team to work together."
+                    : "Connect a provider to use its models in this workspace."))
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
-            Button(action: start) {
-                Label(hasModels ? "Assemble your team" : "Connect a model",
-                      systemImage: hasModels ? "person.2" : "plus")
+            if !hasTeam {
+                Button(action: start) {
+                    Label(hasModels ? "Choose models" : "Connect a model",
+                          systemImage: hasModels ? "person.2" : "plus")
+                }
+                .buttonStyle(.borderedProminent)
             }
-            .buttonStyle(.borderedProminent)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.vertical, 18)
+        .padding(.vertical, 12)
     }
 }
 
@@ -371,8 +376,8 @@ struct ChatView: View {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 14) {
                         if w.messages.isEmpty {
-                            WorkspaceHero(hasModels: !w.agents.isEmpty,
-                                          start: w.agents.isEmpty ? openProviders : openCollective)
+                            WorkspaceStart(hasModels: !w.agents.isEmpty, hasTeam: !w.team.isEmpty,
+                                           start: w.agents.isEmpty ? openProviders : openCollective)
                         }
                         ForEach(w.messages.indices, id: \.self) { index in message(w.messages[index]) }
                         if !w.events.isEmpty { activity }
@@ -494,7 +499,8 @@ struct ChatView: View {
             .accessibilityIdentifier("workspace.sendDetails")
             .accessibilityHint("Shows where your task and conversation data can go")
             HStack(alignment: .bottom, spacing: 8) {
-                TextField("Give your collective a task…", text: $prompt, axis: .vertical)
+                TextField("Task", text: $prompt,
+                          prompt: Text("Write a task…").foregroundColor(.secondary), axis: .vertical)
                     .lineLimit(1...5)
                     .focused($composing)
                     .accessibilityIdentifier("workspace.composer")
