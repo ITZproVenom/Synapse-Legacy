@@ -1,6 +1,50 @@
 import XCTest
 
 final class CouncilExchangeUITests: XCTestCase {
+    func testSendingDetailsListsActualRecipientsWithoutSending() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-synapse-council-ui-fixture", "success"]
+        app.launch()
+
+        let details = app.buttons["workspace.sendDetails"]
+        XCTAssertTrue(details.waitForExistence(timeout: 10))
+        details.tap()
+        let sheet = app.navigationBars["Sending details"]
+        XCTAssertTrue(sheet.waitForExistence(timeout: 5))
+
+        // SwiftUI combines each recipient row for accessibility.
+        func visibleText(_ text: String) -> XCUIElement {
+            app.descendants(matching: .any).matching(
+                NSPredicate(format: "label CONTAINS %@", text)
+            ).firstMatch
+        }
+        let leadName = visibleText("Fixture OpenAI")
+        let leadHost = visibleText("lead.invalid")
+        let specialistName = visibleText("Fixture Anthropic")
+        let specialistHost = visibleText("specialist.invalid")
+        XCTAssertTrue(leadHost.waitForExistence(timeout: 5))
+        XCTAssertTrue(specialistHost.waitForExistence(timeout: 5))
+        XCTAssertTrue(leadName.exists)
+        XCTAssertTrue(specialistName.exists)
+
+        sheet.buttons["Done"].tap()
+        let mode = app.buttons["Mode"]
+        XCTAssertTrue(mode.waitForExistence(timeout: 5))
+        mode.tap()
+        let solo = app.buttons["Solo"]
+        XCTAssertTrue(solo.waitForExistence(timeout: 5))
+        solo.tap()
+        XCTAssertTrue(details.waitForExistence(timeout: 5))
+        details.tap()
+        XCTAssertTrue(sheet.waitForExistence(timeout: 5))
+        XCTAssertTrue(leadHost.waitForExistence(timeout: 5))
+        XCTAssertTrue(leadName.exists)
+        XCTAssertFalse(specialistName.exists)
+        XCTAssertFalse(specialistHost.exists)
+        XCTAssertFalse(app.staticTexts["workspace.answer"].exists)
+    }
+
     func testTwoProvidersExchangeDraftAndReview() {
         let app = launchAndSend("success")
         let answer = app.staticTexts.matching(
