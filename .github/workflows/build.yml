@@ -131,8 +131,8 @@ jobs:
             sleep 1
             launch_status=0
             xcrun simctl launch "$SIMULATOR_ID" "$BUNDLE_ID" \
-              -synapse-onboarding-ui-fixture -synapse.opening.seen NO -synapse.opening.sound NO || launch_status=$?
-            sleep 4
+              -synapse-onboarding-ui-fixture --synapse-record-opening || launch_status=$?
+            sleep 6
             kill -INT "$recorder" 2>/dev/null || true
             wait "$recorder" || true
             test "$launch_status" -eq 0
