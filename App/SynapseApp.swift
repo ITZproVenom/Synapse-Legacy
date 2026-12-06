@@ -256,6 +256,7 @@ private struct CalculatorUIFixture: ModelClient {
         guard !running, historyCanAcceptChanges else { return }
         do { try writeHistory([]) }
         catch { showHistoryWarning(for: error); return }
+        includeHistory = false
         messages = []
         events = []
         error = nil
@@ -503,7 +504,10 @@ struct ChatView: View {
             .onChange(of: w.team) { _, _ in calculatorApproval = nil }
             .onChange(of: w.mode) { _, _ in calculatorApproval = nil }
             .onChange(of: scenePhase) { _, phase in
-                if phase != .active { calculatorApproval = nil }
+                if phase != .active {
+                    calculatorApproval = nil
+                    w.includeHistory = false
+                }
             }
             .onDisappear { if !showSendDetails { calculatorApproval = nil } }
             .navigationTitle("Synapse")
@@ -622,7 +626,9 @@ struct ChatView: View {
     }
 
     private var recipientSummary: String {
+        if calculatorApproval != nil && w.includeHistory { return "History and calculator on for this task" }
         if calculatorApproval != nil { return "Calculator on for this task" }
+        if w.includeHistory { return "History on for this task" }
         switch recipients.count {
         case 0: return "Sending details · no model selected"
         case 1: return "Sends to \(recipients[0].name)"
@@ -652,9 +658,14 @@ struct ChatView: View {
                     }
                 }
                 Section("What can be sent") {
-                    Text(w.includeHistory
-                         ? "Your task and eligible recent conversation history. This permission clears after sending or changing the team or mode."
-                         : "Your task. Recent conversation history sharing is off.")
+                    Text("Your task goes to the connections above.")
+                    if !w.messages.isEmpty && !recipients.isEmpty {
+                        Toggle("Share recent history for this task", isOn: $w.includeHistory)
+                            .accessibilityIdentifier("workspace.historyPermission")
+                            .disabled(w.running || !w.historyCanAcceptChanges)
+                        Text("Off by default. Permission clears after sending or changing the team or mode.")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
                     if w.mode != .solo {
                         Text("Models may also receive work from other models in this run.")
                     }
@@ -802,7 +813,6 @@ struct TeamView: View {
                         Stepper("Review rounds: \(w.rounds)", value: $w.rounds, in: 1...3)
                     }
                     Stepper("Output limit: \(w.maxTokens) tokens", value: $w.maxTokens, in: 512...8192, step: 512)
-                    Toggle("Share recent history for the next task", isOn: $w.includeHistory)
                 } header: {
                     Text("Orchestration")
                 } footer: {
