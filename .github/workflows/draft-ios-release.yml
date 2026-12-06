@@ -62,13 +62,24 @@ jobs:
           grep -Ex '[0-9a-f]{64}  Synapse-unsigned\.ipa' Synapse-unsigned.ipa.sha256 >/dev/null
           sha256sum --check --strict Synapse-unsigned.ipa.sha256
           unzip -tq Synapse-unsigned.ipa
+          python3 - <<'PY'
+          import os
+          import plistlib
+          import zipfile
+
+          with zipfile.ZipFile("Synapse-unsigned.ipa") as ipa:
+              info = plistlib.loads(ipa.read("Payload/Synapse.app/Info.plist"))
+          if info.get("CFBundleShortVersionString") != os.environ["RELEASE_TAG"][1:]:
+              raise SystemExit("IPA version does not match the release tag.")
+          PY
 
       - name: Stage the verified IPA on the Releases page as a draft
         shell: bash
         run: |
           set -euo pipefail
+          current="$(gh api "repos/$GH_REPO/commits/main" --jq .sha)"
           tagged="$(gh api "repos/$GH_REPO/commits/$RELEASE_TAG" --jq .sha)"
-          [[ "$GITHUB_SHA" == "$tagged" ]]
+          [[ "$GITHUB_SHA" == "$current" && "$GITHUB_SHA" == "$tagged" ]]
           cd "$RUNNER_TEMP/verified-ipa"
           gh release create "$RELEASE_TAG" Synapse-unsigned.ipa Synapse-unsigned.ipa.sha256 \
             --draft --verify-tag --title "Synapse $RELEASE_TAG" \
