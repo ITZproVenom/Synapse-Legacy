@@ -528,15 +528,19 @@ struct ChatView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("Clear conversation", systemImage: "square.and.pencil") { confirmClear = true }
-                        .labelStyle(.iconOnly).disabled(w.running || !w.historyCanAcceptChanges || w.messages.isEmpty)
+                    Button("Clear conversation", systemImage: "trash") { confirmClear = true }
+                        .labelStyle(.iconOnly)
+                        .accessibilityIdentifier("workspace.clearConversation")
+                        .accessibilityHint("Asks before removing the conversation saved on this iPhone")
+                        .disabled(w.running || !w.historyCanAcceptChanges || w.messages.isEmpty)
                 }
             }
             .confirmationDialog("Clear the conversation on this iPhone?", isPresented: $confirmClear,
                                 titleVisibility: .visible) {
                 Button("Clear conversation", role: .destructive) { w.clear() }
+                Button("Cancel", role: .cancel) {}
             } message: {
-                Text("This removes the local conversation and activity, not records already held by providers.")
+                Text("This removes saved messages and activity from this iPhone. It does not delete anything already sent to a provider.")
             }
         }
     }
