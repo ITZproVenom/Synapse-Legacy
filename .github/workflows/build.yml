@@ -177,6 +177,7 @@ jobs:
           APP="$DERIVED_DATA/Build/Products/Release-iphoneos/Synapse.app"
           EXECUTABLE="$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$APP/Info.plist")"
           test -x "$APP/$EXECUTABLE"
+          test -s "$APP/synapse-opening.m4a"
           xcrun lipo "$APP/$EXECUTABLE" -verify_arch arm64
           test ! -e "$APP/embedded.mobileprovision"
 

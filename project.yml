@@ -9,7 +9,10 @@ targets:
   Synapse:
     type: application
     platform: iOS
-    sources: [App]
+    sources:
+      - App
+      - path: Media/synapse-opening.m4a
+        buildPhase: resources
     dependencies:
       - package: SynapseCore
         product: SynapseCore

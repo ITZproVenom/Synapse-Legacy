@@ -1,24 +1,89 @@
+import AVFoundation
 import SwiftUI
 
-/// A finite, vector-only animation. No launch gate, sound, video, or network.
+/// A finite in-app scene, not a video or startup gate.
 struct SynapseOpeningMark: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var progress = 0.0
+    @Environment(\.scenePhase) private var scenePhase
+    @AppStorage("synapse.opening.sound") private var allowSound = true
+    @AppStorage("synapse.opening.seen") private var hasSeenOpening = false
+    @State private var progress = 1.0
+    @State private var replay = 0
+    @State private var showScene = false
+    @State private var player: AVAudioPlayer?
+    private let duration = 2.85
 
     var body: some View {
-        GeometryReader { layout in
-            OpeningArtwork(progress: reduceMotion ? 1 : progress)
-                .frame(width: layout.size.width, height: layout.size.height)
+        VStack(spacing: 2) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 26)
+                    .fill(Color(red: 0.045, green: 0.030, blue: 0.105))
+                OpeningArtwork(progress: reduceMotion ? 1 : progress)
+                    .environment(\.colorScheme, .dark)
+                if showScene && !reduceMotion {
+                    SynapseOpeningScene()
+                        .transition(.opacity)
+                }
+            }
+            .frame(height: 150)
+            .clipShape(RoundedRectangle(cornerRadius: 26))
+            .accessibilityHidden(true)
+            .allowsHitTesting(false)
+
+            Menu {
+                Button("Replay opening", systemImage: "play") { replay += 1 }
+                    .disabled(reduceMotion)
+                Toggle(isOn: $allowSound) {
+                    Label("Opening sound", systemImage: "speaker.wave.2")
+                }
+            } label: {
+                Label("Opening options", systemImage: "ellipsis.circle")
+                    .font(.footnote.weight(.semibold))
+                    .frame(minHeight: 44)
+            }
+            .accessibilityIdentifier("workspace.opening.options")
         }
-        .frame(height: 132)
-        .frame(maxWidth: 320)
-        .accessibilityHidden(true)
-        .allowsHitTesting(false)
-        .onAppear {
-            guard progress == 0 else { return }
-            if reduceMotion { progress = 1 }
-            else { withAnimation(.linear(duration: 1.65)) { progress = 1 } }
+        .frame(maxWidth: 340)
+        .task(id: replay) {
+            guard replay > 0 || !hasSeenOpening else { return }
+            hasSeenOpening = true
+            guard !reduceMotion else { return }
+            stopSound()
+            var reset = Transaction()
+            reset.disablesAnimations = true
+            withTransaction(reset) { progress = 0; showScene = true }
+            do { try await Task.sleep(nanoseconds: 22_000_000) } catch { return }
+            if allowSound && scenePhase == .active { startSound() }
+            withAnimation(.linear(duration: duration)) { progress = 1 }
+            do { try await Task.sleep(nanoseconds: 1_260_000_000) } catch { return }
+            withAnimation(.easeInOut(duration: 0.42)) { showScene = false }
+            do { try await Task.sleep(nanoseconds: 1_600_000_000) } catch { return }
+            stopSound()
         }
+        .onDisappear { stopSound(); showScene = false }
+        .onChange(of: allowSound) { _, value in if !value { stopSound() } }
+        .onChange(of: scenePhase) { _, phase in if phase != .active { stopSound() } }
+        .onChange(of: reduceMotion) { _, value in
+            if value { stopSound(); showScene = false; progress = 1 }
+        }
+    }
+
+    private func startSound() {
+        guard let url = Bundle.main.url(forResource: "synapse-opening", withExtension: "m4a") else { return }
+        do {
+            try AVAudioSession.sharedInstance().setCategory(.ambient, mode: .default, options: [])
+            let cue = try AVAudioPlayer(contentsOf: url)
+            cue.volume = 0.7
+            cue.prepareToPlay()
+            if cue.play() { player = cue }
+        } catch {
+            // A disabled or interrupted audio session never blocks the opening.
+        }
+    }
+
+    private func stopSound() {
+        player?.stop()
+        player = nil
     }
 }
 
@@ -84,7 +149,7 @@ private struct OpeningArtwork: View, Animatable {
                 }
             }
 
-            let draw = stage(0.32, 0.83)
+            let draw = stage(0.51, 0.79)
             if draw > 0 {
                 let mark = Path { path in
                     path.move(to: point(33, -27))
@@ -97,7 +162,7 @@ private struct OpeningArtwork: View, Animatable {
                 )
                 context.stroke(mark.trimmedPath(from: 0, to: draw), with: shading,
                                style: StrokeStyle(lineWidth: 7 * scale, lineCap: .round, lineJoin: .round))
-                let lock = stage(0.72, 0.97)
+                let lock = stage(0.72, 0.91)
                 context.fill(dot(point(49, -31), 3.8), with: .color(cyan.opacity(lock)))
                 context.fill(dot(point(-49, 31), 3.8), with: .color(pink.opacity(lock)))
             }
