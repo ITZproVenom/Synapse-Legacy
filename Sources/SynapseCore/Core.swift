@@ -273,6 +273,21 @@ public struct Collective: Sendable {
                 (worker.id, "specialist-\(index + 1)")
             })
             : [:]
+        let normalizedNames = agents.map { $0.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+        let needsTimelineSeats = multiSpecialistCouncil && Set(normalizedNames).count < agents.count
+        let timelineNames: [String: String] = needsTimelineSeats
+            ? Dictionary(uniqueKeysWithValues: agents.enumerated().map { index, agent in
+                let slot = index == 0 ? "lead" : "specialist-\(index)"
+                let label = index == 0 ? "Lead" : "Specialist \(index)"
+                return (slot, "\(label) · \(agent.name)")
+            })
+            : [:]
+
+        @Sendable func timelineName(_ agent: Agent) -> String {
+            let slot = agent.id == lead.id ? "lead" : specialistSlots[agent.id]
+            return slot.flatMap { timelineNames[$0] } ?? agent.name
+        }
+
         let roster = mode == .solo ? [] : workers.map {
             RosterSlot(slot: specialistSlots[$0.id],
                        name: Self.clip($0.name, bytes: 120), role: Self.clip($0.role, bytes: 300))
@@ -301,7 +316,7 @@ public struct Collective: Sendable {
                                         : specialistSlots[agent.id],
                                     plan: plan, ownReports: own, peerReports: peers)
             let user = try Self.encodeJSON(briefing)
-            await emit(Event(agent.name, phase, "Working…"))
+            await emit(Event(timelineName(agent), phase, "Working…"))
             try Task.checkCancellation()
             let result = try await Self.complete(client, agent: agent,
                 messages: [Message("system", Self.safety + "\n" + instructions), Message("user", user)],
@@ -309,7 +324,7 @@ public struct Collective: Sendable {
             try Task.checkCancellation()
             let answer = Self.clip(result.trimmingCharacters(in: .whitespacesAndNewlines), bytes: 32_000)
             guard !answer.isEmpty else { throw CoreError("The provider returned an empty response.") }
-            await emit(Event(agent.name, phase, answer))
+            await emit(Event(timelineName(agent), phase, answer))
             try Task.checkCancellation()
             return answer
         }
@@ -459,7 +474,7 @@ public struct Collective: Sendable {
                         } catch {
                             try Task.checkCancellation()
                             // Never expose arbitrary upstream error text to other providers.
-                            await emit(Event(agent.name, "Error", "This specialist could not complete \(phase.lowercased())."))
+                            await emit(Event(timelineName(agent), "Error", "This specialist could not complete \(phase.lowercased())."))
                             return (index, PeerReport(slot: slot, agent: name, role: role, phase: phase, text: nil))
                         }
                     }
@@ -486,8 +501,9 @@ public struct Collective: Sendable {
             try Task.checkCancellation()
             guard let best = priorReportSets.reversed().lazy.flatMap({ $0 })
                 .first(where: { $0.text != nil }), let report = best.text else { throw error }
-            let fallback = "The lead model couldn’t synthesize the answer. Here’s the latest available report from \(best.agent):\n\n\(report)"
-            await emit(Event(lead.name, "Synthesis", "Lead model unavailable. Showing a specialist report instead."))
+            let reportAuthor = best.slot.flatMap { timelineNames[$0] } ?? best.agent
+            let fallback = "The lead model couldn’t synthesize the answer. Here’s the latest available report from \(reportAuthor):\n\n\(report)"
+            await emit(Event(timelineName(lead), "Synthesis", "Lead model unavailable. Showing a specialist report instead."))
             try Task.checkCancellation()
             return fallback
         }

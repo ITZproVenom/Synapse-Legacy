@@ -22,16 +22,24 @@ final class MultiSpecialistHandoffTests: XCTestCase {
         let peerReports: [Report]
     }
 
+    private actor Timeline {
+        private(set) var events: [Event] = []
+
+        func record(_ event: Event) { events.append(event) }
+    }
+
     private actor Fixture: ModelClient {
         let delayFirst: Bool
         let failSecond: Bool
+        let failLead: Bool
         var calls: [(model: String, briefing: Briefing)] = []
         var released = false
         var firstResearch: CheckedContinuation<Void, Never>?
 
-        init(delayFirst: Bool = false, failSecond: Bool = false) {
+        init(delayFirst: Bool = false, failSecond: Bool = false, failLead: Bool = false) {
             self.delayFirst = delayFirst
             self.failSecond = failSecond
+            self.failLead = failLead
         }
 
         func releaseFirst() {
@@ -44,7 +52,10 @@ final class MultiSpecialistHandoffTests: XCTestCase {
             let user = try XCTUnwrap(messages.last)
             let briefing = try JSONDecoder().decode(Briefing.self, from: Data(user.content.utf8))
             calls.append((agent.model, briefing))
-            if agent.model == "model-0" { return "synthesized evidence" }
+            if agent.model == "model-0" {
+                if failLead { throw CoreError("fixture-private-provider-error") }
+                return "synthesized evidence"
+            }
             let research = briefing.peerReports.isEmpty && briefing.ownReports == nil
             if research && agent.model == "model-1" && delayFirst && !released {
                 await withCheckedContinuation { firstResearch = $0 }
@@ -66,8 +77,10 @@ final class MultiSpecialistHandoffTests: XCTestCase {
     func testCouncilDisambiguatesDuplicateNamesAndSeparatesOwnWork() async throws {
         let secondCompleted = expectation(description: "Second specialist emitted before first is released")
         let fixture = Fixture(delayFirst: true)
+        let timeline = Timeline()
         let run = Task {
             try await Collective(client: fixture).run(prompt: "Review the design.", agents: Self.seats(), mode: .council) {
+                await timeline.record($0)
                 if $0.phase == "Research" && $0.text == "research from model-2" {
                     secondCompleted.fulfill()
                 }
@@ -77,6 +90,17 @@ final class MultiSpecialistHandoffTests: XCTestCase {
         await fixture.releaseFirst()
         let answer = try await run.value
         XCTAssertEqual(answer, "synthesized evidence")
+        let events = await timeline.events
+        for phase in ["Research", "Peer review 1"] {
+            for i in 1...2 {
+                let seat = "Specialist \(i) · Same name"
+                let result = "\(phase == "Research" ? "research" : "review") from model-\(i)"
+                XCTAssertEqual(events.filter { $0.agent == seat && $0.phase == phase }.map(\.text),
+                               ["Working…", result])
+            }
+        }
+        XCTAssertEqual(events.filter { $0.agent == "Lead · Same name" && $0.phase == "Synthesis" }.map(\.text),
+                       ["Working…", "synthesized evidence"])
 
         let calls = await fixture.calls
         XCTAssertEqual(calls.count, 5)
@@ -106,7 +130,14 @@ final class MultiSpecialistHandoffTests: XCTestCase {
 
     func testMissingSpecialistKeepsItsSlotWithoutLeakingProviderError() async throws {
         let fixture = Fixture(failSecond: true)
-        _ = try await Collective(client: fixture).run(prompt: "Review the design.", agents: Self.seats(), mode: .council) { _ in }
+        let timeline = Timeline()
+        _ = try await Collective(client: fixture).run(prompt: "Review the design.", agents: Self.seats(), mode: .council) {
+            await timeline.record($0)
+        }
+        let events = await timeline.events
+        XCTAssertEqual(events.filter { $0.phase == "Error" }.map(\.agent),
+                       ["Specialist 2 · Same name", "Specialist 2 · Same name"])
+        XCTAssertFalse(events.contains { $0.text.contains("fixture-private-provider-error") })
         let calls = await fixture.calls
         XCTAssertEqual(calls.count, 5)
         let firstReview = try XCTUnwrap(calls.first { $0.model == "model-1" && $0.briefing.ownReports != nil })
@@ -121,5 +152,18 @@ final class MultiSpecialistHandoffTests: XCTestCase {
         XCTAssertEqual(unavailable.map(\.phase), ["Research", "Peer review 1"])
         XCTAssertTrue(unavailable.allSatisfy { $0.text == nil })
         XCTAssertFalse(final.peerReports.compactMap(\.text).contains { $0.contains("fixture-private-provider-error") })
+    }
+
+    func testLeadFailureIdentifiesFallbackSpecialistSeat() async throws {
+        let fixture = Fixture(failLead: true)
+        let timeline = Timeline()
+        let result = try await Collective(client: fixture).run(prompt: "Review the design.", agents: Self.seats(), mode: .council) {
+            await timeline.record($0)
+        }
+        XCTAssertTrue(result.contains("from Specialist 1 · Same name:\n\nreview from model-1"))
+        XCTAssertFalse(result.contains("fixture-private-provider-error"))
+        let events = await timeline.events
+        XCTAssertEqual(events.filter { $0.phase == "Synthesis" }.map(\.agent),
+                       ["Lead · Same name", "Lead · Same name"])
     }
 }
