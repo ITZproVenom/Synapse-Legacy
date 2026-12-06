@@ -88,6 +88,7 @@ final class CouncilExchangeUITests: XCTestCase {
         ).firstMatch
         XCTAssertTrue(answer.waitForExistence(timeout: 15), "The lead must receive the specialist’s review to synthesize.")
 
+        XCTAssertTrue(app.buttons["workspace.copyAnswer"].exists, "The synthesized reply offers an accessible copy action")
         capture("Workspace after synthesis", in: app)
         expandActivity(in: app)
         assertPhase("Fixture OpenAI · Draft", reply: "Fixture lead draft A7", in: app)
