@@ -60,30 +60,36 @@ public struct HTTPClient: ModelClient {
         return URLSession(configuration: config, delegate: NoRedirects(), delegateQueue: nil)
     }()
 
-    private static func localHost(_ host: String) -> Bool {
-        let h = host.lowercased()
-        if h == "localhost" || h == "::1" || h == "[::1]" || h.hasSuffix(".local") { return true }
-        let octets = h.split(separator: ".", omittingEmptySubsequences: false)
-        guard octets.count == 4 else { return false }
-        let bytes = octets.compactMap { UInt8($0) }
-        guard bytes.count == 4 else { return false }
-        return bytes[0] == 127 || bytes[0] == 10 ||
-            (bytes[0] == 192 && bytes[1] == 168) ||
-            (bytes[0] == 172 && (16...31).contains(bytes[1]))
+    /// The same URL policy is used by the editor and the actual HTTP client.
+    public static func endpointIssue(_ endpoint: String, hasCredential: Bool) -> String? {
+        guard let base = endpointURL(endpoint) else { return invalidBaseURL }
+        return transportIssue(base, hasCredential: hasCredential)
+    }
+
+    private static let invalidBaseURL = "Use a complete server URL without credentials, query parameters, or a fragment."
+
+    private static func endpointURL(_ endpoint: String) -> URL? {
+        guard let base = URL(string: endpoint), base.scheme != nil, let host = base.host, !host.isEmpty,
+              base.user == nil, base.password == nil, base.query == nil, base.fragment == nil else { return nil }
+        return base
+    }
+
+    private static func transportIssue(_ base: URL, hasCredential: Bool) -> String? {
+        let scheme = base.scheme?.lowercased()
+        let host = base.host?.lowercased()
+        // Foundation can report either the bare or bracketed IPv6 literal.
+        let isLoopback = host == "localhost" || host == "127.0.0.1" || host == "::1" || host == "[::1]"
+        if scheme == "https" || (scheme == "http" && isLoopback && !hasCredential) { return nil }
+        return "Use HTTPS. Unencrypted HTTP is only allowed on this device without credentials."
     }
 
     func request(_ a: Agent, path: String, method: String = "GET", body: [String:Any]? = nil) throws -> URLRequest {
-        guard let base = URL(string:a.endpoint), let scheme = base.scheme?.lowercased(), let host = base.host, !host.isEmpty,
-              base.user == nil, base.password == nil, base.query == nil, base.fragment == nil else {
-            throw CoreError("Use a base URL without credentials, query parameters, or a fragment.")
-        }
+        guard let base = Self.endpointURL(a.endpoint) else { throw CoreError(Self.invalidBaseURL) }
         let secret = try key(a.id)
         guard !secret.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) else {
             throw CoreError("The credential contains an invalid control character.")
         }
-        guard scheme == "https" || (scheme == "http" && secret.isEmpty && Self.localHost(host)) else {
-            throw CoreError("HTTPS is required except for local-network models without credentials.")
-        }
+        if let issue = Self.transportIssue(base, hasCredential: !secret.isEmpty) { throw CoreError(issue) }
         var url = base
         for p in path.split(separator:"/") { url.appendPathComponent(String(p)) }
         var req = URLRequest(url:url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval:120)

@@ -141,6 +141,59 @@ final class HTTPClientTests: XCTestCase {
         XCTAssertEqual(models, ["valid-model"])
     }
 
+    func testPlaintextProviderRequiresKeylessLoopbackBeforeTransport() async {
+        let blocked: [(endpoint: String, credential: String)] = [
+            ("http://localhost:11434/v1", "fixture-key"),
+            ("http://127.0.0.1:11434/v1", "fixture-key"),
+            ("http://[::1]:11434/v1", "fixture-key"),
+            ("http://192.168.1.30:11434/v1", ""),
+            ("http://172.16.1.30:11434/v1", ""),
+            ("http://10.0.0.30:11434/v1", ""),
+            ("http://[fd00::2]:11434/v1", ""),
+            ("http://model.local:11434/v1", ""),
+            ("http://127.0.0.2:11434/v1", ""),
+            ("http://localhost.example.org/v1", ""),
+            ("https://user:secret@example.org/v1", ""),
+            ("https://example.org/v1?key=secret", ""),
+            ("https://example.org/v1#secret", "")
+        ]
+        for (endpoint, credential) in blocked {
+            var target = agent(.openAI, preset: "ollama")
+            target.endpoint = endpoint
+            let expected = HTTPClient.endpointIssue(endpoint, hasCredential: !credential.isEmpty)
+            XCTAssertNotNil(expected, endpoint)
+            let client = HTTPClient(key: { _ in credential }) { _ in
+                XCTFail("A rejected endpoint must not reach transport: \(endpoint)")
+                throw CoreError("Unexpected request")
+            }
+            do {
+                _ = try await client.complete(target, messages: conversation, maxTokens: 32)
+                XCTFail("Expected an invalid endpoint error: \(endpoint)")
+            } catch {
+                XCTAssertEqual(error.localizedDescription, expected, endpoint)
+            }
+        }
+    }
+
+    func testKeylessLoopbackAndHTTPSLANReachTransport() async throws {
+        for endpoint in ["http://localhost:11434/v1", "http://127.0.0.1:11434/v1", "http://[::1]:11434/v1",
+                         "https://model.local/v1", "https://192.168.1.30/v1"] {
+            XCTAssertNil(HTTPClient.endpointIssue(endpoint, hasCredential: false), endpoint)
+            var target = agent(.openAI, preset: "ollama")
+            target.endpoint = endpoint
+            let expectedURL = try XCTUnwrap(URL(string: endpoint)).appendingPathComponent("chat").appendingPathComponent("completions")
+            let client = HTTPClient(key: { _ in "" }) { request in
+                XCTAssertEqual(request.url, expectedURL)
+                XCTAssertNil(request.value(forHTTPHeaderField: "Authorization"))
+                XCTAssertNil(request.value(forHTTPHeaderField: "x-api-key"))
+                XCTAssertNil(request.value(forHTTPHeaderField: "x-goog-api-key"))
+                return try self.response(request, json: #"{"choices":[{"message":{"content":"fixture"}}]}"#)
+            }
+            let output = try await client.complete(target, messages: conversation, maxTokens: 32)
+            XCTAssertEqual(output, "fixture")
+        }
+    }
+
     func testRateLimitDoesNotRevealUpstreamBody() async throws {
         let client = HTTPClient(key: { _ in "test" }) { request in
             try self.response(request, status: 429, json: #"{"error":"sensitive output"}"#)

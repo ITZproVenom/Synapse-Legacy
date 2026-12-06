@@ -834,31 +834,12 @@ private struct AddProvider: View {
     }
     private var effectiveKeyPresent: Bool { !trimmedKey.isEmpty || (canReuseKey && hasStoredKey && !clearStoredKey) }
 
-    private func isPrivateHost(_ host: String) -> Bool {
-        let host = host.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
-        if host == "localhost" || host == "::1" || host.hasSuffix(".local") { return true }
-        let octets = host.split(separator: ".", omittingEmptySubsequences: false).compactMap { UInt8($0) }
-        if octets.count == 4 {
-            return octets[0] == 127 || octets[0] == 10 ||
-                (octets[0] == 192 && octets[1] == 168) ||
-                (octets[0] == 172 && (16...31).contains(octets[1]))
-        }
-        // Unique-local IPv6; URLComponents has already parsed the address.
-        return host.contains(":") && (host.hasPrefix("fc") || host.hasPrefix("fd"))
-    }
-
     private var endpointIssue: String? {
-        guard let c = URLComponents(string: targetEndpoint),
-              let host = c.host?.lowercased(), !host.isEmpty,
-              c.user == nil, c.password == nil, c.query == nil, c.fragment == nil else {
-            return "Use a complete server URL without a password, query or fragment."
-        }
-        if host == "example.com" || host.hasSuffix(".example") {
+        if let host = URL(string: targetEndpoint)?.host?.lowercased(),
+           host == "example.com" || host.hasSuffix(".example") {
             return "Replace the example URL with your server address."
         }
-        if c.scheme?.lowercased() == "https" { return nil }
-        if c.scheme?.lowercased() == "http" && isLocal && isPrivateHost(host) && !effectiveKeyPresent { return nil }
-        return "Use HTTPS. Unencrypted HTTP is only for local model presets without credentials."
+        return HTTPClient.endpointIssue(targetEndpoint, hasCredential: effectiveKeyPresent)
     }
 
     private var connection: Agent {
@@ -953,7 +934,7 @@ private struct AddProvider: View {
                         }
                     }
                 if isLocal {
-                    Text("localhost refers to this iPhone. For another device, use its reachable server address. Don’t send sensitive prompts over plain HTTP.")
+                    Text("localhost refers to this iPhone. For a server on another device, use a reachable HTTPS address with a certificate trusted by iOS.")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
             } else {

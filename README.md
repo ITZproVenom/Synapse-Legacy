@@ -10,7 +10,7 @@ Synapse is a native iOS 17+ workspace for bringing your own AI providers and let
 2. Add or select the models in **Collective**. The first model leads the team.
 3. Open the workspace and choose **Solo**, **Parallel**, **Council**, or **Autonomous**. The last mode lets a model plan a bounded round of text work, not run commands or take external actions.
 
-Keys stay in the iPhone Keychain. Model prompts, and peer answers when a mode uses them, go to the selected provider endpoints. Check the destinations before sending sensitive material; providers may charge per request. HTTP is limited to supported local addresses and cannot carry keys. Live provider access depends on your account and models.
+Keys stay in the iPhone Keychain. Model prompts, and peer answers when a mode uses them, go to the selected provider endpoints. Check the destinations before sending sensitive material; providers may charge per request. Unencrypted HTTP is limited to keyless loopback on this device. Other model servers, including those on your Wi-Fi network, require HTTPS. Live provider access depends on your account and models.
 
 - [How models work together](docs/COLLECTIVE.md)
 - [Provider coverage and supported authentication](docs/PROVIDERS.md)
