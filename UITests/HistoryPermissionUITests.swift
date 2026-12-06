@@ -45,6 +45,11 @@ final class HistoryPermissionUITests: XCTestCase {
             XCTAssertEqual(XCTWaiter.wait(for: [enabled], timeout: 5), .completed)
         }
         app.navigationBars["Sending details"].buttons["Done"].tap()
+        let updated = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: turnOn ? "value == %@" : "value != %@", "Recent history included"),
+            object: details
+        )
+        XCTAssertEqual(XCTWaiter.wait(for: [updated], timeout: 5), .completed)
     }
 
     private func send(_ prompt: String, expecting answer: String, in app: XCUIApplication) {

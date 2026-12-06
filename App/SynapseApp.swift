@@ -651,11 +651,21 @@ struct ChatView: View {
             Button {
                 showSendDetails = true
             } label: {
-                Label(recipientSummary, systemImage: "info.circle")
-                    .font(.footnote.weight(.medium))
-                    .lineLimit(2)
-                    .frame(minHeight: 44, alignment: .leading)
+                VStack(alignment: .leading, spacing: 3) {
+                    Label(recipientSummary, systemImage: "info.circle")
+                        .font(.footnote.weight(.medium))
+                        .lineLimit(2)
+                    if w.includeHistory {
+                        Label("Recent history included", systemImage: "clock.arrow.circlepath")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.primary)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .accessibilityHidden(true)
+                    }
+                }
+                .frame(minHeight: 44, alignment: .leading)
             }
+            .accessibilityValue(w.includeHistory ? "Recent history included" : "")
             .accessibilityIdentifier("workspace.sendDetails")
             .accessibilityHint("Shows where your task and conversation data can go")
             HStack(alignment: .bottom, spacing: 8) {
