@@ -537,17 +537,55 @@ struct ChatView: View {
     private var readyWorkspace: some View {
         VStack(alignment: .leading, spacing: 24) {
             VStack(alignment: .leading, spacing: 8) {
-                Label("Team ready", systemImage: "checkmark.circle")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.secondary)
                 Text("Start a task")
                     .font(.largeTitle.weight(.bold))
                     .accessibilityAddTraits(.isHeader)
-                Text(w.mode.explanation)
-                    .font(.body)
+                Text("See which models will work on your next task.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(alignment: .firstTextBaseline, spacing: 12) {
+                    Text(recipients.count == 1 ? "Your model" : "Your team")
+                        .font(.title3.weight(.semibold))
+                        .accessibilityAddTraits(.isHeader)
+                    Spacer(minLength: 8)
+                    Button("Edit team", action: openCollective)
+                        .font(.subheadline.weight(.semibold))
+                        .frame(minHeight: 44)
+                        .disabled(w.running)
+                        .accessibilityIdentifier("workspace.editTeam")
+                }
+
+                ForEach(Array(recipients.enumerated()), id: \.element.id) { index, agent in
+                    HStack(alignment: .top, spacing: 12) {
+                        Image(systemName: index == 0 ? "star.circle.fill" : "person.circle.fill")
+                            .font(.title2)
+                            .foregroundStyle(accent)
+                            .accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(agent.name)
+                                .font(.headline)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Text(index == 0 ? (recipients.count == 1 ? "Answers this task" : "Lead") : "Specialist")
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("workspace.teamMember.\(index)")
+                }
+
+                Divider()
+                Label(w.mode.explanation, systemImage: "point.3.connected.trianglepath.dotted")
+                    .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            .padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 20))
 
             VStack(alignment: .leading, spacing: 0) {
                 Text("Draft starters")
