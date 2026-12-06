@@ -1,6 +1,6 @@
 # How models work together
 
-Synapse sends text-only model requests using the connections you select. It does not grant models access to tools, files, or shell commands in this version.
+Synapse uses the model connections you select. Runs are text-only by default. In Solo with the official Anthropic connection, **Sending details** can enable one local integer calculation for the current task. The result goes to Anthropic in at most one extra request, which may incur provider charges. This permission resets after sending or changing models or mode. There is no model access to files or shell commands.
 
 ## Council with two models
 

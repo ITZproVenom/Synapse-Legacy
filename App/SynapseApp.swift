@@ -56,6 +56,40 @@ enum Secrets {
     }
 }
 
+/// Adapts one explicitly selected tool-enabled request to the existing Solo pipeline.
+private struct ApprovedCalculatorClient: ModelClient {
+    let approved: Agent
+    let invoke: @Sendable (Agent, [Message], Int) async throws -> String
+
+    func complete(_ agent: Agent, messages: [Message], maxTokens: Int) async throws -> String {
+        guard agent == approved else {
+            throw CoreError("Calculator approval no longer matches the selected model.")
+        }
+        let clarified = messages.map { message in
+            guard message.role == "system" else { return message }
+            return Message(message.role, message.content + "\nFor this task only, the user enabled the single built-in integer calculator. This is the only exception to text-only work. Do not claim other tool use or external actions.")
+        }
+        return try await invoke(agent, clarified, maxTokens)
+    }
+}
+
+#if DEBUG && targetEnvironment(simulator)
+private struct CalculatorUIFixture: ModelClient {
+    static let agent = Agent(preset: "anthropic", name: "Fixture Anthropic",
+                             endpoint: "https://api.anthropic.com/v1", wire: .anthropic, model: "fixture")
+
+    func complete(_ agent: Agent, messages: [Message], maxTokens: Int) async throws -> String {
+        "Fixture text-only answer"
+    }
+
+    func calculate() async throws -> String {
+        let broker = LocalToolBroker(allowedTools: [.integerCalculator], attemptLimit: 1)
+        let result = try await broker.invoke("integer_calculator", arguments: Data(#"["add",19,23]"#.utf8))
+        return "Fixture calculator result \(result)"
+    }
+}
+#endif
+
 @MainActor final class Workspace: ObservableObject {
     @Published private(set) var agents: [Agent] = [] { didSet { persist() } }
     @Published private(set) var selected: [UUID] = [] { didSet { persist() } }
@@ -81,6 +115,14 @@ enum Secrets {
 
     init() {
         #if DEBUG && targetEnvironment(simulator)
+        if ProcessInfo.processInfo.arguments.contains("-synapse-calculator-ui-fixture") {
+            client = CalculatorUIFixture()
+            preferences = nil
+            agents = [CalculatorUIFixture.agent]
+            selected = agents.map(\.id)
+            mode = .solo
+            return
+        }
         if let fixture = CouncilUIFixture.fromLaunchArguments {
             client = fixture
             preferences = nil
@@ -220,7 +262,31 @@ enum Secrets {
         endedEarly = false
     }
 
-    @discardableResult func send(_ text: String) -> Bool {
+    var calculatorCandidate: Agent? {
+        guard mode == .solo, let lead = team.first,
+              lead.preset == "anthropic", lead.wire == .anthropic, !lead.bearer,
+              lead.endpoint == "https://api.anthropic.com/v1" else { return nil }
+        return lead
+    }
+
+    private func calculatorClient(for approved: Agent) -> ApprovedCalculatorClient? {
+        guard calculatorCandidate == approved else { return nil }
+        if let http = client as? HTTPClient {
+            return ApprovedCalculatorClient(approved: approved) { agent, messages, maxTokens in
+                try await http.completeWithAnthropicCalculator(agent, messages: messages, maxTokens: maxTokens)
+            }
+        }
+        #if DEBUG && targetEnvironment(simulator)
+        if let fixture = client as? CalculatorUIFixture {
+            return ApprovedCalculatorClient(approved: approved) { _, _, _ in
+                try await fixture.calculate()
+            }
+        }
+        #endif
+        return nil
+    }
+
+    @discardableResult func send(_ text: String, calculatorApproval: Agent? = nil) -> Bool {
         let prompt = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !running, historyCanAcceptChanges, !prompt.isEmpty else { return false }
         let team = self.team
@@ -229,6 +295,16 @@ enum Secrets {
         guard recipients.allSatisfy({ Preset.supportsInference($0.preset) }) else {
             error = "Antigravity isn’t connected. Remove it from this team in Collective before sending."
             return false
+        }
+        let runClient: any ModelClient
+        if let calculatorApproval {
+            guard let approvedClient = calculatorClient(for: calculatorApproval) else {
+                error = "Calculator approval changed. Review Sending details before trying again."
+                return false
+            }
+            runClient = approvedClient
+        } else {
+            runClient = client
         }
         let prior = includeHistory ? messages : []
         let proposed = messages + [Message("user", prompt)]
@@ -240,7 +316,7 @@ enum Secrets {
         stopping = false
         endedEarly = false
         error = nil
-        let engine = Collective(client: client)
+        let engine = Collective(client: runClient)
         let mode = self.mode, rounds = self.rounds, tokens = self.maxTokens
 
         task = Task {
@@ -371,6 +447,8 @@ struct ChatView: View {
     @State private var prompt = ""
     @State private var showActivity = false
     @State private var showSendDetails = false
+    @State private var calculatorApproval: Agent?
+    @Environment(\.scenePhase) private var scenePhase
     @State private var confirmClear = false
     @FocusState private var composing: Bool
     let openProviders: () -> Void
@@ -421,6 +499,12 @@ struct ChatView: View {
             }
             .safeAreaInset(edge: .bottom, spacing: 0) { composer }
             .sheet(isPresented: $showSendDetails) { sendDetails }
+            .onChange(of: w.team) { _, _ in calculatorApproval = nil }
+            .onChange(of: w.mode) { _, _ in calculatorApproval = nil }
+            .onChange(of: scenePhase) { _, phase in
+                if phase != .active { calculatorApproval = nil }
+            }
+            .onDisappear { if !showSendDetails { calculatorApproval = nil } }
             .navigationTitle("Synapse")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -537,6 +621,7 @@ struct ChatView: View {
     }
 
     private var recipientSummary: String {
+        if calculatorApproval != nil { return "Calculator on for this task" }
         switch recipients.count {
         case 0: return "Sending details · no model selected"
         case 1: return "Sends to \(recipients[0].name)"
@@ -571,6 +656,21 @@ struct ChatView: View {
                          : "Your task. Recent conversation history sharing is off.")
                     if w.mode != .solo {
                         Text("Models may also receive work from other models in this run.")
+                    }
+                }
+                if let candidate = w.calculatorCandidate {
+                    Section {
+                        Toggle("Allow calculator for this task", isOn: Binding(
+                            get: { calculatorApproval == candidate },
+                            set: { calculatorApproval = $0 ? candidate : nil }
+                        ))
+                        .accessibilityIdentifier("workspace.calculatorPermission")
+                        .disabled(w.running)
+                        Text("The calculation runs on this iPhone. Anthropic receives the result and may charge for one extra request. The calculator can’t access files or run commands.")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    } header: {
+                        Text("Optional tool")
                     }
                 }
                 Section("What encryption protects") {
@@ -615,7 +715,11 @@ struct ChatView: View {
     private var sendButton: some View {
         let button = Button {
             if w.running { w.stop() }
-            else if w.send(prompt) { prompt = ""; composing = false }
+            else if w.send(prompt, calculatorApproval: calculatorApproval) {
+                calculatorApproval = nil
+                prompt = ""
+                composing = false
+            }
         } label: {
             Image(systemName: w.running ? "stop.fill" : "arrow.up")
                 .font(.body.weight(.semibold))
