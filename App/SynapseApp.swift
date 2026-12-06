@@ -91,9 +91,9 @@ private struct CalculatorUIFixture: ModelClient {
 #endif
 
 @MainActor final class Workspace: ObservableObject {
-    @Published private(set) var agents: [Agent] = [] { didSet { persist() } }
-    @Published private(set) var selected: [UUID] = [] { didSet { persist() } }
-    @Published var mode: Mode = .council { didSet { persist() } }
+    @Published private(set) var agents: [Agent] = [] { didSet { if oldValue != agents { includeHistory = false }; persist() } }
+    @Published private(set) var selected: [UUID] = [] { didSet { if oldValue != selected { includeHistory = false }; persist() } }
+    @Published var mode: Mode = .council { didSet { if oldValue != mode { includeHistory = false }; persist() } }
     @Published private(set) var events: [Event] = []
     @Published private(set) var messages: [Message] = []
     @Published private(set) var historyWarning: String?
@@ -142,7 +142,7 @@ private struct CalculatorUIFixture: ModelClient {
         mode = d.string(forKey: "collective.mode").flatMap(Mode.init(rawValue:)) ?? .council
         rounds = min(3, max(1, d.object(forKey: "collective.rounds") as? Int ?? 1))
         maxTokens = min(8192, max(512, d.object(forKey: "collective.maxTokens") as? Int ?? 2048))
-        // History sharing is a privacy choice for this session only.
+        // History sharing is an explicit choice for one task with the current recipients.
         ready = true
         retryHistoryStorage()
     }
@@ -310,6 +310,7 @@ private struct CalculatorUIFixture: ModelClient {
         let proposed = messages + [Message("user", prompt)]
         do { try writeHistory(proposed) }
         catch { showHistoryWarning(for: error); return false }
+        includeHistory = false
         messages = proposed
         events = []
         running = true
@@ -652,7 +653,7 @@ struct ChatView: View {
                 }
                 Section("What can be sent") {
                     Text(w.includeHistory
-                         ? "Your task and eligible recent conversation history."
+                         ? "Your task and eligible recent conversation history. This permission clears after sending or changing the team or mode."
                          : "Your task. Recent conversation history sharing is off.")
                     if w.mode != .solo {
                         Text("Models may also receive work from other models in this run.")
@@ -801,7 +802,7 @@ struct TeamView: View {
                         Stepper("Review rounds: \(w.rounds)", value: $w.rounds, in: 1...3)
                     }
                     Stepper("Output limit: \(w.maxTokens) tokens", value: $w.maxTokens, in: 512...8192, step: 512)
-                    Toggle("Send recent conversation history", isOn: $w.includeHistory)
+                    Toggle("Share recent history for the next task", isOn: $w.includeHistory)
                 } header: {
                     Text("Orchestration")
                 } footer: {
