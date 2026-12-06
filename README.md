@@ -12,6 +12,7 @@ Synapse is a native iOS 17+ workspace for bringing your own AI providers and let
 
 Keys stay in the iPhone Keychain. Model prompts, and peer answers when a mode uses them, go to the selected provider endpoints. Check the destinations before sending sensitive material; providers may charge per request. HTTP is limited to supported local addresses and cannot carry keys. Live provider access depends on your account and models.
 
+- [How models work together](docs/COLLECTIVE.md)
 - [Provider coverage and supported authentication](docs/PROVIDERS.md)
 - [OpenRouter sign-in and key removal](docs/OAUTH.md)
 - [Antigravity runtime options and what is not connected](docs/ANTIGRAVITY.md)
