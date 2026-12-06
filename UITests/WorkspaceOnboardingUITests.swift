@@ -24,6 +24,7 @@ final class WorkspaceOnboardingUITests: XCTestCase {
         app.launchArguments = ["-synapse-onboarding-ui-fixture"]
         app.launch()
 
+        XCTAssertTrue(app.staticTexts["workspace.onboarding.intro"].waitForExistence(timeout: 5))
         let setup = app.buttons["workspace.onboarding.setup"]
         XCTAssertTrue(setup.waitForExistence(timeout: 8))
         XCTAssertFalse(app.descendants(matching: .any).matching(identifier: "workspace.composer").firstMatch.exists)

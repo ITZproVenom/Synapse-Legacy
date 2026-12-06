@@ -5,11 +5,14 @@ import UIKit
 /// or changes the selected team just by showing the onboarding.
 struct WorkspaceOnboarding: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var diagramReady = false
     let hasModels: Bool
     let openSetup: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 22) {
+            if !hasModels { introduction }
             hero
             guide
             Label("You choose where your prompts go.", systemImage: "lock")
@@ -22,21 +25,66 @@ struct WorkspaceOnboarding: View {
         .padding(.vertical, 8)
     }
 
+    private var introduction: some View {
+        VStack(spacing: 10) {
+            GeometryReader { layout in
+                let width = layout.size.width
+                let height = layout.size.height
+                let points = [CGPoint(x: width * 0.16, y: height * 0.70),
+                              CGPoint(x: width * 0.50, y: height * 0.23),
+                              CGPoint(x: width * 0.84, y: height * 0.70)]
+                let revealed = reduceMotion || diagramReady
+                ZStack {
+                    Path { path in
+                        path.move(to: points[0])
+                        path.addLines([points[1], points[2], points[0]])
+                    }
+                    .trim(from: 0, to: revealed ? 1 : 0)
+                    .stroke(Color.accentColor.opacity(0.48), style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                    ForEach(points.indices, id: \.self) { index in
+                        Circle()
+                            .fill(Color.accentColor)
+                            .frame(width: index == 1 ? 23 : 16, height: index == 1 ? 23 : 16)
+                            .overlay {
+                                Circle().strokeBorder(.white.opacity(0.65), lineWidth: 1.5)
+                            }
+                            .scaleEffect(revealed ? 1 : 0.55)
+                            .position(points[index])
+                    }
+                }
+            }
+            .frame(width: 180, height: 70)
+            .accessibilityHidden(true)
+
+            Text("Many minds. One direction.")
+                .font(.largeTitle.bold())
+                .multilineTextAlignment(.center)
+                .accessibilityAddTraits(.isHeader)
+                .accessibilityIdentifier("workspace.onboarding.intro")
+            Text("Start with one AI model, or give several models one task and let them compare their work.")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, 8)
+        .onAppear {
+            guard !diagramReady else { return }
+            if reduceMotion { diagramReady = true }
+            else { withAnimation(.easeOut(duration: 0.7)) { diagramReady = true } }
+        }
+    }
+
     private var hero: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Label("SYNAPSE WORKSPACE", systemImage: "point.3.connected.trianglepath.dotted")
-                .font(.caption.weight(.semibold))
-                .tracking(1.2)
-                .foregroundStyle(Color.accentColor)
-                .accessibilityHidden(true)
-
             VStack(alignment: .leading, spacing: 8) {
-                Text(hasModels ? "Choose your models" : "Start with a model")
-                    .font(.largeTitle.weight(.bold))
+                Text(hasModels ? "Choose your models" : "Make it yours")
+                    .font(.title2.weight(.bold))
                     .accessibilityAddTraits(.isHeader)
                 Text(hasModels
                      ? "Pick one model for a quick answer or assemble a team to work through a task together."
-                     : "Use your own API key or a supported sign-in. Start with one model, then bring in more when a task needs them.")
+                     : "Connect with your own API key or a supported sign-in. You can try Council without either.")
                     .font(.body)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -94,16 +142,16 @@ struct WorkspaceOnboarding: View {
 
     private var guide: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Three places to start")
+            Text("How it works")
                 .font(.headline)
                 .accessibilityAddTraits(.isHeader)
 
             VStack(alignment: .leading, spacing: 0) {
-                guideRow("Workspace", detail: "Write a task and see where it will be sent.", icon: "text.bubble")
+                guideRow("1. Connect a model", detail: "Choose a provider you already use.", icon: "square.stack.3d.up")
                 Divider().accessibilityHidden(true)
-                guideRow("Collective", detail: "Choose a lead and let models draft, review, and combine their work.", icon: "person.2")
+                guideRow("2. Build a team", detail: "Pick a lead and add specialists for tasks that need another perspective.", icon: "person.2")
                 Divider().accessibilityHidden(true)
-                guideRow("Providers", detail: "Connect a model service and manage its credential.", icon: "square.stack.3d.up")
+                guideRow("3. Run a task", detail: "See who receives it and how the team arrives at its answer.", icon: "text.bubble")
             }
             .padding(.horizontal, 14)
             .background(Color(uiColor: .secondarySystemGroupedBackground),
