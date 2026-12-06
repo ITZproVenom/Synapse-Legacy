@@ -6,14 +6,11 @@ final class TerminalSetupUITests: XCTestCase {
         let app = XCUIApplication()
         app.launch()
 
-        let providers = app.tabBars.buttons["Providers"]
-        XCTAssertTrue(providers.waitForExistence(timeout: 10))
-        providers.tap()
-        let setup = app.buttons["terminal.setup"]
-        XCTAssertTrue(setup.waitForExistence(timeout: 5))
-        setup.tap()
+        let terminal = app.tabBars.buttons["Terminal"]
+        XCTAssertTrue(terminal.waitForExistence(timeout: 10))
+        terminal.tap()
 
-        XCTAssertTrue(app.navigationBars["SSH setup preview"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.navigationBars["Terminal"].waitForExistence(timeout: 5))
         let host = app.textFields["terminal.host"]
         XCTAssertTrue(host.waitForExistence(timeout: 5))
         host.tap()

@@ -50,7 +50,7 @@ struct WorkspaceOnboarding: View {
                     .accessibilityAddTraits(.isHeader)
                 Text(hasModels
                      ? "Pick one model for a quick answer or assemble a team to work through a task together."
-                     : "Connect with your own API key or a supported sign-in. You can try Council without either.")
+                     : "Connect a provider, choose a model, then review your team. The offline Council demo needs no account.")
                     .font(.body)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)

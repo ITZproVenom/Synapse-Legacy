@@ -311,7 +311,8 @@ private struct CalculatorUIFixture: ModelClient {
         return nil
     }
 
-    @discardableResult func send(_ text: String, calculatorApproval: Agent? = nil) -> Bool {
+    @discardableResult func send(_ text: String, calculatorApproval: Agent? = nil,
+                                reference: ModelBrowserDocument? = nil) -> Bool {
         let prompt = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !running, historyCanAcceptChanges, !prompt.isEmpty else { return false }
         let team = self.team
@@ -350,7 +351,7 @@ private struct CalculatorUIFixture: ModelClient {
             do {
                 let answer = try await engine.run(
                     prompt: prompt, history: prior, agents: team, mode: mode,
-                    rounds: rounds, maxTokens: tokens
+                    rounds: rounds, maxTokens: tokens, reference: reference
                 ) { [weak self] event in
                     await self?.record(event)
                 }
@@ -400,7 +401,7 @@ private struct CalculatorUIFixture: ModelClient {
     }
 }
 
-private enum Destination: Hashable { case workspace, collective, providers }
+private enum Destination: Hashable { case workspace, collective, providers, terminal }
 
 struct RootView: View {
     @State private var tab: Destination = .workspace
@@ -408,10 +409,18 @@ struct RootView: View {
         TabView(selection: $tab) {
             ChatView(openProviders: { tab = .providers }, openCollective: { tab = .collective })
                 .tabItem { Label("Workspace", systemImage: "sparkle") }.tag(Destination.workspace)
-            TeamView(openProviders: { tab = .providers })
+            TeamView(openProviders: { tab = .providers }, openWorkspace: { tab = .workspace })
                 .tabItem { Label("Collective", systemImage: "point.3.connected.trianglepath.dotted") }.tag(Destination.collective)
-            ConnectionsView()
+            ConnectionsView(openCollective: { tab = .collective })
                 .tabItem { Label("Providers", systemImage: "square.stack.3d.up") }.tag(Destination.providers)
+            Group {
+                if tab == .terminal {
+                    NavigationStack { TerminalSetupView() }
+                } else {
+                    Color.clear.accessibilityHidden(true)
+                }
+            }
+            .tabItem { Label("Terminal", systemImage: "terminal") }.tag(Destination.terminal)
         }
     }
 }
@@ -441,12 +450,19 @@ struct ChatView: View {
     @State private var prompt = ""
     @State private var showActivity = false
     @State private var showSendDetails = false
+    @State private var showReferencePicker = false
+    @State private var taskReference: ModelBrowserDocument?
+    @State private var taskReferenceRecipients: [Agent] = []
     @State private var calculatorApproval: Agent?
     @Environment(\.scenePhase) private var scenePhase
     @State private var confirmClear = false
     @FocusState private var composing: Bool
     let openProviders: () -> Void
     let openCollective: () -> Void
+
+    private var hasUsableModels: Bool {
+        w.agents.contains { Preset.supportsInference($0.preset) }
+    }
 
     var body: some View {
         NavigationStack {
@@ -455,8 +471,8 @@ struct ChatView: View {
                     LazyVStack(alignment: .leading, spacing: 14) {
                         if w.messages.isEmpty {
                             if w.team.isEmpty {
-                                WorkspaceOnboarding(hasModels: !w.agents.isEmpty,
-                                                    openSetup: w.agents.isEmpty ? openProviders : openCollective)
+                                WorkspaceOnboarding(hasModels: hasUsableModels,
+                                                    openSetup: hasUsableModels ? openCollective : openProviders)
                             } else {
                                 readyWorkspace
                             }
@@ -464,10 +480,7 @@ struct ChatView: View {
                         ForEach(w.messages.indices, id: \.self) { index in message(w.messages[index]) }
                         if !w.events.isEmpty { activity }
                         if w.running {
-                            HStack(spacing: 9) {
-                                ProgressView().controlSize(.small)
-                                Text(w.stopping ? "Stopping…" : "Models are working…")
-                            }.font(.footnote).foregroundStyle(.secondary)
+                            runningTeam
                         } else if w.endedEarly {
                             Label("Stopped. Completed replies are still in activity.", systemImage: "pause.circle")
                                 .accessibilityIdentifier("workspace.stopped")
@@ -499,21 +512,24 @@ struct ChatView: View {
                 if !w.team.isEmpty {
                     composer
                 } else if !w.messages.isEmpty {
-                    Button("Choose models", systemImage: "person.2", action: openCollective)
+                    Button(hasUsableModels ? "Choose models" : "Connect a provider",
+                           systemImage: hasUsableModels ? "person.2" : "plus",
+                           action: hasUsableModels ? openCollective : openProviders)
                         .buttonStyle(.borderedProminent)
                         .padding()
                 }
             }
             .sheet(isPresented: $showSendDetails) { sendDetails }
-            .onChange(of: w.team) { _, _ in calculatorApproval = nil }
-            .onChange(of: w.mode) { _, _ in calculatorApproval = nil }
+            .onChange(of: w.team) { _, _ in calculatorApproval = nil; taskReference = nil }
+            .onChange(of: w.mode) { _, _ in calculatorApproval = nil; taskReference = nil }
             .onChange(of: scenePhase) { _, phase in
                 if phase != .active {
                     calculatorApproval = nil
+                    taskReference = nil
                     w.includeHistory = false
                 }
             }
-            .onDisappear { if !showSendDetails { calculatorApproval = nil } }
+            .onDisappear { if !showSendDetails { calculatorApproval = nil; taskReference = nil } }
             .navigationTitle("Synapse")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -671,6 +687,48 @@ struct ChatView: View {
         }
     }
 
+    private var runningTeam: some View {
+        let latest = w.events.reversed().reduce(into: [UUID: Event]()) { seats, event in
+            guard let id = event.seatID, event.stage != nil, seats[id] == nil else { return }
+            seats[id] = event
+        }
+        let recipients = w.mode == .solo ? Array(w.team.prefix(1)) : w.team
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                ProgressView().controlSize(.small)
+                Text(w.stopping ? "Stopping…" : "Team progress")
+                    .font(.subheadline.weight(.semibold))
+            }
+            ForEach(Array(recipients.enumerated()), id: \.element.id) { index, model in
+                let event = latest[model.id]
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(index == 0 ? "Lead" : "Specialist \(index)")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(model.name).font(.subheadline.weight(.medium))
+                        Text(progressLabel(for: event)).font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .accessibilityElement(children: .combine)
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 14))
+        .accessibilityIdentifier("workspace.teamProgress")
+    }
+
+    private func progressLabel(for event: Event?) -> String {
+        guard let event, let stage = event.stage else { return "Waiting" }
+        switch stage {
+        case .working: return "Working: \(event.phase)"
+        case .complete: return "Completed: \(event.phase)"
+        case .unavailable: return "Unavailable in this step"
+        }
+    }
+
     private var activity: some View {
         DisclosureGroup(isExpanded: $showActivity) {
             ForEach(w.events) { event in
@@ -691,6 +749,17 @@ struct ChatView: View {
 
     private var composer: some View {
         VStack(alignment: .leading, spacing: 8) {
+            if let taskReference {
+                Button {
+                    showSendDetails = true
+                } label: {
+                    Label(taskReference.title, systemImage: "paperclip")
+                        .lineLimit(1)
+                        .font(.footnote.weight(.medium))
+                }
+                .accessibilityLabel("Attached public source: \(taskReference.title)")
+                .disabled(w.running)
+            }
             if let warning = w.historyWarning {
                 VStack(alignment: .leading, spacing: 2) {
                     Label(warning, systemImage: "lock.trianglebadge.exclamationmark")
@@ -820,6 +889,18 @@ struct ChatView: View {
                         Text("Models may also receive work from other models in this run.")
                     }
                 }
+                Section("Public source for this task") {
+                    if let taskReference {
+                        LabeledContent("Attached", value: taskReference.title)
+                        Button("Remove source", role: .destructive) { self.taskReference = nil }
+                    }
+                    Button(taskReference == nil ? "Add public source" : "Replace source", systemImage: "paperclip") {
+                        showReferencePicker = true
+                    }
+                    .disabled(w.running || recipients.isEmpty)
+                    Text("Preview a public article before sharing it with the connections above. Attachments are not saved with chat history.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
                 if let candidate = w.calculatorCandidate {
                     Section {
                         Toggle("Allow calculator for this task", isOn: Binding(
@@ -837,6 +918,15 @@ struct ChatView: View {
                 }
                 Section("What encryption protects") {
                     Text("Saved history is encrypted on this iPhone. HTTPS protects data in transit, but the receiving provider or server can read and process it. Cloud chats are not end-to-end encrypted.")
+                }
+            }
+            .sheet(isPresented: $showReferencePicker) {
+                let approvedRecipients = recipients
+                TaskReferenceSheet(recipients: approvedRecipients) { document in
+                    guard !w.running, recipients == approvedRecipients, !approvedRecipients.isEmpty,
+                          scenePhase == .active else { return }
+                    taskReferenceRecipients = approvedRecipients
+                    taskReference = document
                 }
             }
             .navigationTitle("Sending details")
@@ -877,8 +967,9 @@ struct ChatView: View {
     private var sendButton: some View {
         let button = Button {
             if w.running { w.stop() }
-            else if w.send(prompt, calculatorApproval: calculatorApproval) {
+            else if w.send(prompt, calculatorApproval: calculatorApproval, reference: recipients == taskReferenceRecipients ? taskReference : nil) {
                 calculatorApproval = nil
+                taskReference = nil
                 prompt = ""
                 composing = false
             }
@@ -913,6 +1004,7 @@ struct ChatView: View {
 struct TeamView: View {
     @EnvironmentObject private var w: Workspace
     let openProviders: () -> Void
+    let openWorkspace: () -> Void
 
     var body: some View {
         NavigationStack {
@@ -985,6 +1077,16 @@ struct TeamView: View {
                 } footer: {
                     Text("\(w.mode.explanation) Providers can charge for requests already sent, even if you stop the run.")
                 }.disabled(w.running)
+
+                if let lead = w.team.first, Preset.supportsInference(lead.preset) {
+                    Section {
+                        Button("Open workspace", systemImage: "arrow.right.circle", action: openWorkspace)
+                            .frame(minHeight: 44)
+                            .accessibilityIdentifier("collective.openWorkspace")
+                    } footer: {
+                        Text("Review who receives your prompt before sending a task.")
+                    }
+                }
             }
             .navigationTitle("Collective")
             .toolbar { EditButton().disabled(w.running || w.team.count < 2) }
@@ -1012,6 +1114,7 @@ struct ConnectionsView: View {
     @State private var pendingDeletion: Agent?
     @State private var error: String?
     @State private var searchText = ""
+    let openCollective: () -> Void
 
     private var query: String { searchText.trimmingCharacters(in: .whitespacesAndNewlines) }
 
@@ -1035,6 +1138,15 @@ struct ConnectionsView: View {
                     ContentUnavailableView("No providers or models found", systemImage: "magnifyingglass",
                                            description: Text("Try another provider or model name."))
                         .accessibilityIdentifier("providers.noSearchResults")
+                }
+                if query.isEmpty && w.agents.contains(where: { Preset.supportsInference($0.preset) }) {
+                    Section {
+                        Button("Review your team", systemImage: "person.2", action: openCollective)
+                            .frame(minHeight: 44)
+                            .accessibilityIdentifier("providers.reviewTeam")
+                    } footer: {
+                        Text("Choose a lead and, if you want, add specialists before opening the workspace.")
+                    }
                 }
                 if query.isEmpty || !visibleConnections.isEmpty {
                     Section {
@@ -1101,14 +1213,6 @@ struct ConnectionsView: View {
                         }
                     } header: {
                         Text(visibleConnections.isEmpty ? "Your connections" : "Your connections (\(visibleConnections.count))")
-                    }
-                }
-                if query.isEmpty {
-                    Section("Developer tools") {
-                        NavigationLink(destination: TerminalSetupView()) {
-                            Label("SSH setup preview", systemImage: "terminal")
-                        }
-                        .accessibilityIdentifier("terminal.setup")
                     }
                 }
                 if query.isEmpty || !visiblePresets.isEmpty {

@@ -1,6 +1,6 @@
 # Human-operated terminal: design and gates
 
-Synapse does not yet connect to SSH servers or offer terminal access. **Providers → SSH setup preview** checks the host, port, and fingerprint format locally. It doesn’t save a connection, contact the host, or verify its identity.
+The **Terminal** tab starts with a local format check. Enroll a host you manage using an independently verified OpenSSH SHA-256 fingerprint, then choose **Open terminal**. The app contacts the host only after you tap **Connect**. Enrolling a fingerprint does not prove the server has that key; verification happens during each connection.
 
 ## Host trust
 
@@ -9,11 +9,11 @@ The operator gets the OpenSSH SHA-256 fingerprint through an independent, truste
 ## Initial product boundary
 
 - A human opens and closes a session to an authorized host they control. No model terminal access, auto-run, forwarding, outbound listeners, port scanning, or public relay.
-- User authentication credentials, when supported, stay in a terminal-specific, device-only Keychain item. Copying terminal content into a chat is a separate, deliberate user action.
+- The trusted host record stays in device-only Keychain. The SSH password is entered anew and is not saved. The connection offers it only after the enrolled host key matches. Terminal output is never attached to model prompts.
 - Render bounded terminal output in a native view. Do not allow remote clipboard access, URL opening, or notifications. Do not persist transcripts or expose them to models by default.
 - Cancel on disconnect and prove there is no automatic retry after a pin failure. Use a disposable local SSH fixture first, with independently generated known and changed keys. Verify that auth is never attempted for a mismatch, then test interactive behavior on an iPhone.
 
-Potential dependencies are [SwiftTerm](https://github.com/migueldeicaza/SwiftTerm) for terminal rendering and [SwiftNIO SSH](https://github.com/apple/swift-nio-ssh) for SSH transport. Neither is integrated. Any implementation must use a strict host-key delegate and review upstream examples and third-party notices before shipping. [OpenSSH fingerprint reference](https://github.com/openssh/openssh-portable/blob/master/ssh-keygen.1).
+The terminal uses [SwiftTerm](https://github.com/migueldeicaza/SwiftTerm) for rendering and [SwiftNIO SSH](https://github.com/apple/swift-nio-ssh) for transport. Leaving the terminal, switching tabs, or backgrounding the app disconnects the session. Real-device SSH and network permission handling still require verification before release.
 
 ## Separate device actions (design only)
 
