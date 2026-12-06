@@ -36,8 +36,7 @@ struct WorkspaceOnboarding: View {
                 let revealed = reduceMotion || diagramReady
                 ZStack {
                     Path { path in
-                        path.move(to: points[0])
-                        path.addLines([points[1], points[2], points[0]])
+                        path.addLines([points[0], points[1], points[2], points[0]])
                     }
                     .trim(from: 0, to: revealed ? 1 : 0)
                     .stroke(Color.accentColor.opacity(0.48), style: StrokeStyle(lineWidth: 2, lineCap: .round))
