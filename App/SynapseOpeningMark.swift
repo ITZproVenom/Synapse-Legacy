@@ -13,6 +13,16 @@ struct SynapseOpeningMark: View {
     @State private var player: AVAudioPlayer?
     private let duration = 2.85
 
+    private var recordingFixture: Bool {
+        #if DEBUG && targetEnvironment(simulator)
+        let arguments = ProcessInfo.processInfo.arguments
+        return arguments.contains("-synapse-onboarding-ui-fixture") &&
+            arguments.contains("--synapse-record-opening")
+        #else
+        return false
+        #endif
+    }
+
     var body: some View {
         VStack(spacing: 2) {
             ZStack {
@@ -45,15 +55,19 @@ struct SynapseOpeningMark: View {
         }
         .frame(maxWidth: 340)
         .task(id: replay) {
-            guard replay > 0 || !hasSeenOpening else { return }
-            hasSeenOpening = true
+            guard replay > 0 || !hasSeenOpening || recordingFixture else { return }
+            if !recordingFixture { hasSeenOpening = true }
             guard !reduceMotion else { return }
+            if recordingFixture, replay == 0 {
+                // Let the simulator attach to a stable first-run view before motion starts.
+                do { try await Task.sleep(for: .seconds(1)) } catch { return }
+            }
             stopSound()
             var reset = Transaction()
             reset.disablesAnimations = true
             withTransaction(reset) { progress = 0; showScene = true }
             do { try await Task.sleep(nanoseconds: 22_000_000) } catch { return }
-            if allowSound && scenePhase == .active { startSound() }
+            if !recordingFixture && allowSound && scenePhase == .active { startSound() }
             withAnimation(.linear(duration: duration)) { progress = 1 }
             do { try await Task.sleep(nanoseconds: 1_260_000_000) } catch { return }
             withAnimation(.easeInOut(duration: 0.42)) { showScene = false }
