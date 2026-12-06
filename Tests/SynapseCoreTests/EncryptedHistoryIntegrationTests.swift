@@ -98,6 +98,26 @@ final class EncryptedHistoryIntegrationTests: XCTestCase {
         }
     }
 
+    func testClearedHistoryStaysEncryptedAndEmptyAfterRestart() throws {
+        try withStorage { defaults, file in
+            let original = try legacyData()
+            defaults.set(original, forKey: legacyKey)
+            let vault = makeVault(file)
+            XCTAssertEqual(try migrate(defaults, vault: vault), .migrated)
+            let populatedCiphertext = try Data(contentsOf: file)
+
+            let empty = try JSONEncoder().encode([Message]())
+            try vault.save(empty)
+            XCTAssertNotEqual(try Data(contentsOf: file), populatedCiphertext)
+            XCTAssertNil(defaults.object(forKey: legacyKey))
+
+            let reopened = makeVault(file)
+            XCTAssertNil(try Data(contentsOf: file).range(of: Data(sentinel.utf8)))
+            let restored = try XCTUnwrap(reopened.load())
+            XCTAssertTrue(try JSONDecoder().decode([Message].self, from: restored).isEmpty)
+        }
+    }
+
     private func withStorage(_ body: (UserDefaults, URL) throws -> Void) throws {
         let name = "Synapse.EncryptedHistoryIntegration.\(UUID().uuidString)"
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(name, isDirectory: true)
