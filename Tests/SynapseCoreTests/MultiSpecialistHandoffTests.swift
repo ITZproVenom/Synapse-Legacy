@@ -18,6 +18,7 @@ final class MultiSpecialistHandoffTests: XCTestCase {
     private struct Briefing: Decodable, Sendable {
         let assignedSlot: String
         let specialists: [Seat]
+        let plan: String?
         let ownReports: [Report]?
         let peerReports: [Report]
     }
@@ -54,6 +55,7 @@ final class MultiSpecialistHandoffTests: XCTestCase {
             calls.append((agent.model, briefing))
             if agent.model == "model-0" {
                 if failLead { throw CoreError("fixture-private-provider-error") }
+                if briefing.peerReports.isEmpty { return "specialist-1: test design; specialist-2: verify results" }
                 return "synthesized evidence"
             }
             let research = briefing.peerReports.isEmpty && briefing.ownReports == nil
@@ -126,6 +128,46 @@ final class MultiSpecialistHandoffTests: XCTestCase {
         XCTAssertEqual(final.peerReports.map(\.slot), ["specialist-1", "specialist-2", "specialist-1", "specialist-2"])
         XCTAssertEqual(final.peerReports.map(\.text), ["research from model-1", "research from model-2",
                                                        "review from model-1", "review from model-2"])
+    }
+
+    func testPlannerAssignsStableSeatsAndNeverSendsSelfAsPeer() async throws {
+        let fixture = Fixture()
+        let timeline = Timeline()
+        let answer = try await Collective(client: fixture).run(
+            prompt: "Review the design.", agents: Self.seats(), mode: .autonomous
+        ) { await timeline.record($0) }
+        XCTAssertEqual(answer, "synthesized evidence")
+
+        let calls = await fixture.calls
+        XCTAssertEqual(calls.count, 6)
+        XCTAssertEqual(calls.first?.briefing.assignedSlot, "lead")
+        XCTAssertNil(calls.first?.briefing.plan)
+        let expectedPlan = "specialist-1: test design; specialist-2: verify results"
+        for i in 1...2 {
+            let seat = "specialist-\(i)"
+            let other = "specialist-\(3 - i)"
+            let model = "model-\(i)"
+            let research = try XCTUnwrap(calls.first {
+                $0.model == model && $0.briefing.ownReports == nil
+            })
+            XCTAssertEqual(research.briefing.assignedSlot, seat)
+            XCTAssertEqual(research.briefing.specialists.map(\.slot), ["specialist-1", "specialist-2"])
+            XCTAssertEqual(research.briefing.plan, expectedPlan)
+            let review = try XCTUnwrap(calls.first {
+                $0.model == model && $0.briefing.ownReports != nil
+            })
+            XCTAssertEqual(review.briefing.assignedSlot, seat)
+            XCTAssertEqual(review.briefing.ownReports?.map(\.slot), [seat])
+            XCTAssertEqual(review.briefing.peerReports.map(\.slot), [other])
+            XCTAssertEqual(review.briefing.plan, expectedPlan)
+        }
+        let final = try XCTUnwrap(calls.last?.briefing)
+        XCTAssertEqual(final.assignedSlot, "lead")
+        XCTAssertEqual(final.plan, expectedPlan)
+        XCTAssertEqual(final.peerReports.map(\.slot), ["specialist-1", "specialist-2", "specialist-1", "specialist-2"])
+        let events = await timeline.events
+        XCTAssertTrue(events.contains { $0.agent == "Lead · Same name" && $0.phase == "Plan" })
+        XCTAssertTrue(events.contains { $0.agent == "Specialist 2 · Same name" && $0.phase == "Peer review 1" })
     }
 
     func testMissingSpecialistKeepsItsSlotWithoutLeakingProviderError() async throws {
