@@ -11,7 +11,10 @@ final class CouncilExchangeUITests: XCTestCase {
         expandActivity(in: app)
         assertPhase("Fixture OpenAI · Draft", reply: "Fixture lead draft A7", in: app)
         assertPhase("Fixture Anthropic · Peer review 1", reply: "Fixture specialist review B8", in: app)
-        reveal(app.staticTexts["Fixture OpenAI · Synthesis"], in: app)
+        // The phase emits both a started and a completed event with the same title.
+        // Its row can be offscreen; the final answer above verifies the visible synthesis.
+        XCTAssertTrue(app.staticTexts["Fixture OpenAI · Synthesis"].firstMatch.waitForExistence(timeout: 5),
+                      "The Activity log must attribute synthesis to the lead.")
     }
 
     func testUnavailableSpecialistLeavesLabeledPartialAnswer() {
