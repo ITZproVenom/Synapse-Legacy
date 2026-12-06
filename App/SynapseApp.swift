@@ -872,6 +872,7 @@ struct TeamView: View {
                                 modelLabel(agent)
                             }
                             .accessibilityElement(children: .combine)
+                            .accessibilityIdentifier(w.team.first?.id == agent.id ? "collective.lead" : "collective.specialist")
                             Spacer()
                             Button("Remove from team", systemImage: "minus.circle") { w.deselect(agent) }
                                 .accessibilityIdentifier("collective.remove")
