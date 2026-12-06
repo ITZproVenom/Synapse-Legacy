@@ -45,6 +45,42 @@ final class CouncilExchangeUITests: XCTestCase {
         XCTAssertFalse(app.staticTexts["workspace.answer"].exists)
     }
 
+    func testWorkspaceCanSendWithKeyboardOpenAndDismissesItAfterward() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-synapse-council-ui-fixture", "success"]
+        app.launch()
+
+        let details = app.buttons["workspace.sendDetails"]
+        XCTAssertTrue(details.waitForExistence(timeout: 10))
+        XCTAssertTrue(details.isHittable)
+        details.tap()
+        let sheet = app.navigationBars["Sending details"]
+        XCTAssertTrue(sheet.waitForExistence(timeout: 5))
+        sheet.buttons["Done"].tap()
+
+        let composer = app.descendants(matching: .any).matching(identifier: "workspace.composer").firstMatch
+        XCTAssertTrue(composer.waitForExistence(timeout: 5))
+        XCTAssertTrue(composer.isHittable)
+        composer.tap()
+        let keyboard = app.keyboards.firstMatch
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 5), "This check requires the simulator software keyboard.")
+        let prompt = "Test keyboard reachability."
+        composer.typeText(prompt)
+        let send = app.buttons["workspace.send"]
+        XCTAssertTrue(send.isEnabled)
+        XCTAssertTrue(send.isHittable, "Send must remain reachable while the keyboard is open.")
+        capture("Workspace composer with keyboard open", in: app)
+        send.tap()
+
+        let submitted = app.staticTexts.matching(
+            NSPredicate(format: "identifier == %@ AND label == %@", "workspace.prompt", prompt)
+        ).firstMatch
+        XCTAssertTrue(submitted.waitForExistence(timeout: 10))
+        let dismissed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: keyboard)
+        XCTAssertEqual(XCTWaiter.wait(for: [dismissed], timeout: 5), .completed)
+    }
+
     func testTwoProvidersExchangeDraftAndReview() {
         let app = launchAndSend("success", captureAppearance: true)
         let answer = app.staticTexts.matching(
