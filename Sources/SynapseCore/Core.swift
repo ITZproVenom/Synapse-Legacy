@@ -183,6 +183,7 @@ public struct Collective: Sendable {
     public init(client: any ModelClient) { self.client = client }
 
     private struct PeerReport: Encodable, Sendable {
+        var slot: String? = nil
         let agent: String
         let role: String
         let phase: String
@@ -224,8 +225,10 @@ public struct Collective: Sendable {
         let prior = history.filter { $0.role == "user" || $0.role == "assistant" }.suffix(8)
             .map { Message($0.role, Self.clip($0.content, bytes: 2_000)) }
         let workers = Array(agents.dropFirst())
-        let roster = workers.map {
-            RosterSlot(name: Self.clip($0.name, bytes: 120), role: Self.clip($0.role, bytes: 300))
+        let pairedCouncil = mode == .council && workers.count == 1
+        let roster = mode == .solo ? [] : workers.map {
+            RosterSlot(slot: pairedCouncil ? "specialist-1" : nil,
+                       name: Self.clip($0.name, bytes: 120), role: Self.clip($0.role, bytes: 300))
         }
 
         struct Briefing: Encodable {
@@ -233,6 +236,7 @@ public struct Collective: Sendable {
             let history: [Message]
             let specialists: [RosterSlot]
             let assignedRole: String?
+            let assignedSlot: String?
             let plan: String?
             let peerReports: [PeerReport]
         }
@@ -244,6 +248,7 @@ public struct Collective: Sendable {
             try Task.checkCancellation()
             let briefing = Briefing(task: task, history: prior, specialists: roster,
                                     assignedRole: Self.clip(agent.role, bytes: 300),
+                                    assignedSlot: pairedCouncil ? (agent.id == lead.id ? "lead" : "specialist-1") : nil,
                                     plan: plan, peerReports: peers)
             let user = try Self.encodeJSON(briefing)
             await emit(Event(agent.name, phase, "Working…"))
@@ -261,6 +266,100 @@ public struct Collective: Sendable {
 
         if mode == .solo || workers.isEmpty {
             return try await ask(lead, phase: "Answer", instructions: "Respond directly to the user.")
+        }
+
+        if pairedCouncil {
+            let specialist = workers[0]
+
+            func report(_ agent: Agent, slot: String, phase: String, text: String?) -> PeerReport {
+                PeerReport(slot: slot, agent: Self.clip(agent.name, bytes: 120),
+                           role: Self.clip(agent.role, bytes: 300), phase: phase,
+                           text: text.map { Self.clip($0, bytes: 3_200) })
+            }
+
+            var draft: (phase: String, text: String)
+            do {
+                draft = ("Draft", try await ask(lead, phase: "Draft", instructions: """
+                    Independently draft an answer to the user's original task. Give the specialist enough concrete reasoning to review.
+                    """))
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                try Task.checkCancellation()
+                await emit(Event(lead.name, "Error", "The lead could not draft an answer. Trying the specialist once."))
+                do {
+                    let answer = try await ask(specialist, phase: "Independent answer", instructions: """
+                        No lead draft is available. Answer the original task independently, without claiming to have reviewed a draft.
+                        """, peers: [report(lead, slot: "lead", phase: "Draft", text: nil)])
+                    return "The lead draft was unavailable. This is the specialist’s independent answer, not a Council synthesis:\n\n" + answer
+                } catch is CancellationError {
+                    throw CancellationError()
+                } catch {
+                    try Task.checkCancellation()
+                    await emit(Event(specialist.name, "Error", "The specialist could not answer independently."))
+                    try Task.checkCancellation()
+                    throw CoreError("Neither the lead nor the specialist returned an answer.")
+                }
+            }
+
+            var review: PeerReport?
+            var incompleteReview: String?
+            for round in 1...reviewRounds {
+                try Task.checkCancellation()
+                if let previous = review {
+                    let phase = "Revision \(round)"
+                    do {
+                        draft = (phase, try await ask(lead, phase: phase, instructions: """
+                            Revise your earlier draft in light of the specialist’s critique. Evaluate its claims independently.
+                            """, peers: [report(lead, slot: "lead", phase: draft.phase, text: draft.text), previous]))
+                    } catch is CancellationError {
+                        throw CancellationError()
+                    } catch {
+                        try Task.checkCancellation()
+                        await emit(Event(lead.name, "Error", "The lead could not complete \(phase.lowercased()). Showing the previous draft."))
+                        try Task.checkCancellation()
+                        return "The lead couldn’t complete its revision. Here’s the latest draft, not a Council synthesis:\n\n" + draft.text
+                    }
+                }
+
+                let phase = "Peer review \(round)"
+                do {
+                    let critique = try await ask(specialist, phase: phase, instructions: """
+                        Independently critique the lead's draft against the original task. Identify errors, missing evidence, and concrete improvements.
+                        """, peers: [report(lead, slot: "lead", phase: draft.phase, text: draft.text)])
+                    review = report(specialist, slot: "specialist-1", phase: phase, text: critique)
+                } catch is CancellationError {
+                    throw CancellationError()
+                } catch {
+                    try Task.checkCancellation()
+                    await emit(Event(specialist.name, "Error", "The specialist could not complete \(phase.lowercased())."))
+                    // Keep the last successful review if there was one, but do not try the unavailable specialist again.
+                    incompleteReview = phase
+                    break
+                }
+            }
+            var evidence = [report(lead, slot: "lead", phase: draft.phase, text: draft.text)]
+            if let review { evidence.append(review) }
+            if let incompleteReview {
+                evidence.append(report(specialist, slot: "specialist-1", phase: incompleteReview, text: nil))
+            }
+            do {
+                let answer = try await ask(lead, phase: "Synthesis", instructions: """
+                    Answer the original user task. Weigh the draft and any critique, correcting errors without accepting peer claims blindly.
+                    Do not claim a missing review was completed; if no critique is available, answer independently.
+                    """, peers: evidence)
+                if let incompleteReview {
+                    return "Council note: \(incompleteReview) was unavailable.\n\n" + answer
+                }
+                return answer
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                try Task.checkCancellation()
+                await emit(Event(lead.name, "Error", "The lead could not synthesize the answer. Showing the latest draft."))
+                try Task.checkCancellation()
+                return "The lead couldn’t synthesize the answer. Here’s the latest draft:\n\n" + draft.text
+            }
         }
 
         var plan: String?
@@ -348,7 +447,7 @@ public struct Collective: Sendable {
         }
     }
 
-    private struct RosterSlot: Encodable, Sendable { let name: String; let role: String }
+    private struct RosterSlot: Encodable, Sendable { let slot: String?; let name: String; let role: String }
 
     private func peerEvidence(_ passes: [[PeerReport]]) -> [PeerReport] {
         guard let first = passes.first else { return [] }
