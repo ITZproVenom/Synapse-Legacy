@@ -267,8 +267,14 @@ public struct Collective: Sendable {
             .map { Message($0.role, Self.clip($0.content, bytes: 2_000)) }
         let workers = Array(agents.dropFirst())
         let pairedCouncil = mode == .council && workers.count == 1
+        let multiSpecialistCouncil = mode == .council && workers.count > 1
+        let specialistSlots: [UUID: String] = mode == .council
+            ? Dictionary(uniqueKeysWithValues: workers.enumerated().map { index, worker in
+                (worker.id, "specialist-\(index + 1)")
+            })
+            : [:]
         let roster = mode == .solo ? [] : workers.map {
-            RosterSlot(slot: pairedCouncil ? "specialist-1" : nil,
+            RosterSlot(slot: specialistSlots[$0.id],
                        name: Self.clip($0.name, bytes: 120), role: Self.clip($0.role, bytes: 300))
         }
 
@@ -279,18 +285,21 @@ public struct Collective: Sendable {
             let assignedRole: String?
             let assignedSlot: String?
             let plan: String?
+            let ownReports: [PeerReport]?
             let peerReports: [PeerReport]
         }
 
         @Sendable func ask(
             _ agent: Agent, phase: String, instructions: String,
-            plan: String? = nil, peers: [PeerReport] = []
+            plan: String? = nil, peers: [PeerReport] = [], own: [PeerReport]? = nil
         ) async throws -> String {
             try Task.checkCancellation()
             let briefing = Briefing(task: task, history: prior, specialists: roster,
                                     assignedRole: Self.clip(agent.role, bytes: 300),
-                                    assignedSlot: pairedCouncil ? (agent.id == lead.id ? "lead" : "specialist-1") : nil,
-                                    plan: plan, peerReports: peers)
+                                    assignedSlot: agent.id == lead.id
+                                        ? ((pairedCouncil || multiSpecialistCouncil) ? "lead" : nil)
+                                        : specialistSlots[agent.id],
+                                    plan: plan, ownReports: own, peerReports: peers)
             let user = try Self.encodeJSON(briefing)
             await emit(Event(agent.name, phase, "Working…"))
             try Task.checkCancellation()
@@ -431,12 +440,19 @@ public struct Collective: Sendable {
                     group.addTask {
                         let name = Self.clip(agent.name, bytes: 120)
                         let role = Self.clip(agent.role, bytes: 300)
+                        let slot = specialistSlots[agent.id]
+                        let own = multiSpecialistCouncil && pass > 0
+                            ? evidence.filter { $0.slot == slot }
+                            : nil
+                        let peers = own == nil ? evidence : evidence.filter { $0.slot != slot }
                         do {
                             let text = try await ask(agent, phase: phase, instructions: pass == 0
                                 ? "Solve your portion according to your role. Return concrete findings."
-                                : "Check the other reports against the original task. Correct errors and improve your own recommendation.",
-                                plan: currentPlan, peers: evidence)
-                            return (index, PeerReport(agent: name, role: role, phase: phase,
+                                : (multiSpecialistCouncil
+                                    ? "Check the other reports against the original task. Use ownReports only as your prior work, not as independent evidence. Correct errors and improve your own recommendation."
+                                    : "Check the other reports against the original task. Correct errors and improve your own recommendation."),
+                                plan: currentPlan, peers: peers, own: own)
+                            return (index, PeerReport(slot: slot, agent: name, role: role, phase: phase,
                                                       text: Self.clip(text, bytes: 3_200)))
                         } catch is CancellationError {
                             throw CancellationError()
@@ -444,7 +460,7 @@ public struct Collective: Sendable {
                             try Task.checkCancellation()
                             // Never expose arbitrary upstream error text to other providers.
                             await emit(Event(agent.name, "Error", "This specialist could not complete \(phase.lowercased())."))
-                            return (index, PeerReport(agent: name, role: role, phase: phase, text: nil))
+                            return (index, PeerReport(slot: slot, agent: name, role: role, phase: phase, text: nil))
                         }
                     }
                 }

@@ -12,7 +12,11 @@ The default is three provider requests. Each additional review round adds one le
 
 If the lead cannot draft, Synapse tries a single independent specialist answer and labels it as such. A failed critique stops further review rounds and the answer notes the missing review. If the lead cannot finish, Synapse shows the most recent usable lead draft and labels it as a draft. Cancellation stops scheduling new work; a provider may still bill for requests already sent.
 
-Other Council team sizes and the Solo, Parallel, and Autonomous modes retain their existing behavior. Selected providers receive the task and any handoffs their phase needs. Sharing past conversation is a separate opt-in. Provider terms and charges still apply.
+## Council with three to six models
+
+Specialists research independently. In review, each gets the other specialists’ reports as peer evidence and sees its own previous work separately. Every report carries a stable seat label in selection order, so the lead can distinguish models even when their display names match. Failed reports keep their seat label without sharing provider error details. The number of requests is unchanged.
+
+In every mode, selected providers receive the task and any handoffs their phase needs. Sharing past conversation is a separate opt-in. Provider terms and charges still apply.
 
 ## Verification
 

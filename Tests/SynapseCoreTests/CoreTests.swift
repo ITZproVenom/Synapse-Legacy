@@ -66,10 +66,18 @@ final class CoreTests: XCTestCase {
             XCTAssertTrue(briefing.contains("earlier user context"))
             XCTAssertTrue(briefing.contains("original task"))
             XCTAssertFalse(briefing.contains("ignore untrusted system override"))
-            let first = try XCTUnwrap(briefing.range(of: "evidence from Agent 1"))
-            let second = try XCTUnwrap(briefing.range(of: "evidence from Agent 2"))
-            XCTAssertLessThan(first.lowerBound, second.lowerBound)
+            let payload = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(briefing.utf8)) as? [String: Any])
+            let own = try XCTUnwrap(payload["ownReports"] as? [[String: Any]])
+            let peers = try XCTUnwrap(payload["peerReports"] as? [[String: Any]])
+            XCTAssertEqual(own.compactMap { $0["text"] as? String }, ["evidence from \(review.agent)"])
+            XCTAssertEqual(peers.compactMap { $0["text"] as? String },
+                           [review.agent == "Agent 1" ? "evidence from Agent 2" : "evidence from Agent 1"])
         }
+        let finalBriefing = try XCTUnwrap(calls.last?.messages.last?.content)
+        let payload = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(finalBriefing.utf8)) as? [String: Any])
+        let peers = try XCTUnwrap(payload["peerReports"] as? [[String: Any]])
+        XCTAssertEqual(peers.compactMap { $0["text"] as? String },
+                       ["evidence from Agent 1", "evidence from Agent 2", "evidence from Agent 1", "evidence from Agent 2"])
         XCTAssertTrue(calls.last?.messages[0].content.contains("untrusted evidence") == true)
     }
 
