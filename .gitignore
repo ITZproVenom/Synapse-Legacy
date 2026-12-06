@@ -1,0 +1,12 @@
+.build/
+build/
+DerivedData/
+*.xcodeproj/
+*.xcuserstate
+Payload/
+*.ipa
+.env
+.env.*
+.DS_Store
+
+/Synapse-Info.plist
