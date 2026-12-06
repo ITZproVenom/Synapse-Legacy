@@ -140,6 +140,7 @@ jobs:
             -destination "platform=iOS Simulator,id=$SIMULATOR_ID" \
             -parallel-testing-enabled NO \
             -only-testing:SynapseUITests/CouncilExchangeUITests/testTwoProvidersExchangeDraftAndReview \
+            -only-testing:SynapseUITests/WorkspaceOnboardingUITests/testExploreCouncilBeforeConnectingAProvider \
             -derivedDataPath "$DERIVED_DATA" \
             -resultBundlePath "$RUNNER_TEMP/Synapse-dark.xcresult" test-without-building
 
