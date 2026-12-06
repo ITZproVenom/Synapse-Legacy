@@ -3,10 +3,12 @@ import UIKit
 import Security
 import SynapseCore
 
-private let accent = Color(red: 0.72, green: 0.66, blue: 1.0)
-private let canvas = Color(red: 0.046, green: 0.051, blue: 0.085)
-private let panel = Color(red: 0.093, green: 0.10, blue: 0.15)
-private let cyan = Color(red: 0.30, green: 0.88, blue: 0.88)
+private let accent = Color(uiColor: UIColor { traits in
+    if traits.userInterfaceStyle == .dark {
+        return UIColor(red: 0.72, green: 0.66, blue: 1.0, alpha: 1)
+    }
+    return UIColor(red: 0.34, green: 0.25, blue: 0.72, alpha: 1)
+})
 
 enum Secrets {
     private static func query(_ id: UUID) -> [String: Any] {
@@ -282,7 +284,6 @@ enum Secrets {
         WindowGroup {
             RootView()
                 .environmentObject(workspace)
-                .preferredColorScheme(.dark)
                 .tint(accent)
                 .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataDidBecomeAvailableNotification)) { _ in
                     if workspace.historyWarning != nil { workspace.retryHistoryStorage() }
@@ -645,8 +646,8 @@ struct TeamView: View {
                     ForEach(w.team) { agent in
                         HStack {
                             Text(w.team.first?.id == agent.id ? "LEAD" : "\((w.selected.firstIndex(of: agent.id) ?? 0) + 1)")
-                                .font(.caption2.monospaced().bold()).foregroundStyle(cyan)
-                                .padding(7).background(cyan.opacity(0.12), in: RoundedRectangle(cornerRadius: 6))
+                                .font(.caption2.monospaced().bold()).foregroundStyle(.primary)
+                                .padding(7).background(accent.opacity(0.12), in: RoundedRectangle(cornerRadius: 6))
                             modelLabel(agent)
                             Spacer()
                             Button("Remove from team", systemImage: "minus.circle") { w.deselect(agent) }
@@ -692,7 +693,6 @@ struct TeamView: View {
                 }.disabled(w.running)
             }
             .navigationTitle("Collective")
-            .scrollContentBackground(.hidden).background(canvas)
             .toolbar { EditButton().disabled(w.running || w.team.count < 2) }
         }
     }
@@ -770,7 +770,6 @@ struct ConnectionsView: View {
             }
             .disabled(!w.providerSetupAvailable)
             .navigationTitle("Providers")
-            .scrollContentBackground(.hidden).background(canvas)
             .sheet(item: $editor) { item in AddProvider(existing: item.existing, initialPreset: item.preset) }
             .confirmationDialog("Delete this connection and its saved credential?", isPresented: Binding(
                 get: { pendingDeletion != nil },
