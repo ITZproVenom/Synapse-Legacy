@@ -15,6 +15,7 @@ Synapse includes the API-provider families described by [OpenMinis](https://open
 | MiniMax | Provider-issued API key and Anthropic-compatible endpoint. |
 | Ollama, vLLM, LiteLLM | User-operated endpoint, using its OpenAI-compatible API; keyless loopback HTTP or trusted HTTPS. |
 | Custom | Explicit endpoint; OpenAI- or Anthropic-compatible. |
-| Google Antigravity and GitHub Copilot | Connection fields for a compatible, trusted, separately provisioned bridge only. No bundled bridge or direct consumer subscription sign-in. [Antigravity details](ANTIGRAVITY.md). |
+| GitHub Copilot | Connection fields for a trusted, separately provisioned authorized bridge only. No direct consumer subscription sign-in. |
+| Google Antigravity | [Official browser app](ANTIGRAVITY.md) only. Not a Synapse model connection; legacy entries are kept but disabled. |
 
 Model listing is best-effort. For gateways that do not expose listing, enter the model ID from the provider's console. The default loopback examples refer to the **iPhone itself**; a server running on another device must use a reachable HTTPS address with a certificate trusted by iOS, even on the same Wi-Fi. HTTP is accepted only for keyless `localhost`, `127.0.0.1`, or `[::1]` endpoints. Provider-issued keys stay separate from account passwords and have their own billing and revocation.

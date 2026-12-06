@@ -24,6 +24,33 @@ final class HTTPClientTests: XCTestCase {
         return try XCTUnwrap(JSONSerialization.jsonObject(with: bytes) as? [String: Any])
     }
 
+    func testSavedAntigravityIsBlockedBeforeReadingCredentialsOrSending() async {
+        XCTAssertTrue(Preset.all.contains { $0.id == "antigravity" })
+        XCTAssertFalse(Preset.availableForInference.contains { $0.id == "antigravity" })
+        XCTAssertTrue(Preset.availableForInference.contains { $0.id == "openrouter" })
+
+        let saved = agent(.openAI, preset: "antigravity")
+        let client = HTTPClient(key: { _ in
+            XCTFail("Disabled Antigravity connection must not read the saved credential")
+            return "fixture-unused"
+        }) { _ in
+            XCTFail("Disabled Antigravity connection must not reach transport")
+            throw CoreError("Unexpected transport")
+        }
+        do {
+            _ = try await client.models(saved)
+            XCTFail("Antigravity discovery should fail")
+        } catch {
+            XCTAssertTrue(error.localizedDescription.contains("Antigravity isn’t connected"))
+        }
+        do {
+            _ = try await client.complete(saved, messages: conversation, maxTokens: 32)
+            XCTFail("Antigravity completion should fail")
+        } catch {
+            XCTAssertTrue(error.localizedDescription.contains("Antigravity isn’t connected"))
+        }
+    }
+
     func testOpenAIChatSendsExpectedRequest() async throws {
         let client = HTTPClient(key: { _ in "test" }) { request in
             XCTAssertEqual(request.url?.path, "/v1/chat/completions")

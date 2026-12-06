@@ -177,7 +177,8 @@ enum Secrets {
     }
 
     func select(_ agent: Agent) {
-        guard !running, selected.count < 6, !selected.contains(agent.id) else { return }
+        guard !running, selected.count < 6, !selected.contains(agent.id),
+              Preset.supportsInference(agent.preset) else { return }
         selected.append(agent.id)
     }
 
@@ -224,6 +225,11 @@ enum Secrets {
         guard !running, historyCanAcceptChanges, !prompt.isEmpty else { return false }
         let team = self.team
         guard !team.isEmpty else { error = "Select a model in Collective first."; return false }
+        let recipients = mode == .solo ? team.prefix(1) : team[...]
+        guard recipients.allSatisfy({ Preset.supportsInference($0.preset) }) else {
+            error = "Antigravity isn’t connected. Remove it from this team in Collective before sending."
+            return false
+        }
         let prior = includeHistory ? messages : []
         let proposed = messages + [Message("user", prompt)]
         do { try writeHistory(proposed) }
@@ -669,7 +675,7 @@ struct TeamView: View {
                 }
 
                 Section("Available specialists") {
-                    ForEach(w.unselected) { agent in
+                    ForEach(w.unselected.filter { Preset.supportsInference($0.preset) }) { agent in
                         Button { w.select(agent) } label: {
                             HStack {
                                 modelLabel(agent)
@@ -706,7 +712,8 @@ struct TeamView: View {
     private func modelLabel(_ agent: Agent) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             Text(agent.name).font(.headline).foregroundStyle(.primary)
-            Text("\(agent.role) · \(agent.model)").font(.caption).foregroundStyle(.secondary)
+            Text(Preset.supportsInference(agent.preset) ? "\(agent.role) · \(agent.model)" : "Not connected in Synapse")
+                .font(.caption).foregroundStyle(.secondary)
         }
     }
 }
@@ -735,13 +742,14 @@ struct ConnectionsView: View {
                             HStack {
                                 VStack(alignment: .leading, spacing: 4) {
                                     Text(agent.name).font(.headline).foregroundStyle(.primary)
-                                    Text(agent.model).font(.caption).foregroundStyle(.secondary)
+                                    Text(Preset.supportsInference(agent.preset) ? agent.model : "Not connected in Synapse")
+                                        .font(.caption).foregroundStyle(.secondary)
                                 }
                                 Spacer()
                                 Image(systemName: "pencil").accessibilityHidden(true)
                             }
                         }
-                        .accessibilityHint("Edit or replace its credential")
+                        .accessibilityHint(Preset.supportsInference(agent.preset) ? "Edit or replace its credential" : "View connection status")
                         .disabled(w.running)
                         .swipeActions(allowsFullSwipe: false) {
                             Button("Delete", role: .destructive) { pendingDeletion = agent }
@@ -753,20 +761,26 @@ struct ConnectionsView: View {
                     }.disabled(w.running)
                 }
                 Section("Provider catalog") {
-                    ForEach(Preset.all) { preset in
+                    ForEach(Preset.availableForInference) { preset in
                         Button { editor = ProviderSheet(preset: preset) } label: {
                             HStack {
-                                Image(systemName: preset.id == "antigravity" ? "g.circle" : "cpu")
+                                Image(systemName: "cpu")
                                     .foregroundStyle(accent).accessibilityHidden(true)
                                 Text(preset.name).foregroundStyle(.primary)
                                 Spacer()
-                                Text(preset.id == "antigravity" || preset.id == "copilot" ? "Bridge" : "API")
+                                Text(preset.id == "copilot" ? "Bridge" : "API")
                                     .font(.caption).foregroundStyle(.secondary)
                             }
                         }
                         .accessibilityIdentifier("preset.\(preset.id)")
                         .disabled(w.running)
                     }
+                }
+                Section("Google Antigravity") {
+                    Text("Opens separately in your browser. Antigravity isn’t connected to Synapse teams.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                    Link("Open official Antigravity", destination: URL(string: "https://antigravity.google.com")!)
+                    Link("Official runtime setup", destination: URL(string: "https://antigravity.google/docs/install/")!)
                 }
                 Section {
                     Label("Saved credentials stay in the Keychain on this iPhone.", systemImage: "lock.shield")
@@ -817,18 +831,18 @@ private struct AddProvider: View {
     init(existing: Agent? = nil, initialPreset: Preset? = nil) {
         self.existing = existing
         let match = existing.flatMap { agent in Preset.all.first { $0.id == agent.preset } }
-        let initial = match ?? initialPreset ?? Preset.all[0]
+        let initial = match ?? initialPreset.flatMap { Preset.supportsInference($0.id) ? $0 : nil }
+            ?? Preset.availableForInference[0]
         _preset = State(initialValue: initial)
         _endpoint = State(initialValue: existing?.endpoint ?? initial.endpoint)
-        _model = State(initialValue: existing?.model ?? Self.defaultModel(initial.id))
+        _model = State(initialValue: existing?.model ?? "")
         _name = State(initialValue: existing?.name ?? initial.name)
         _role = State(initialValue: existing?.role ?? "Specialist")
         _bearer = State(initialValue: existing?.bearer ?? false)
     }
 
-    private static func defaultModel(_ id: String) -> String { id == "antigravity" ? "default" : "" }
-
-    private var isBridge: Bool { ["antigravity", "copilot"].contains(preset.id) }
+    private var canConfigure: Bool { Preset.supportsInference(preset.id) }
+    private var isBridge: Bool { preset.id == "copilot" }
     private var isLocal: Bool { ["ollama", "vllm", "litellm"].contains(preset.id) }
     private var customEndpointAllowed: Bool { preset.id.hasPrefix("custom") || isLocal || isBridge }
     private var keyOptional: Bool { isLocal || preset.id.hasPrefix("custom") }
@@ -858,31 +872,35 @@ private struct AddProvider: View {
               bearer: bearer)
     }
 
-    private var connectable: Bool { endpointIssue == nil && (keyOptional || effectiveKeyPresent) }
+    private var connectable: Bool { canConfigure && endpointIssue == nil && (keyOptional || effectiveKeyPresent) }
 
     var body: some View {
         NavigationStack {
             Form {
-                providerSection
-                credentialSection
-                if preset.id == "antigravity" {
-                    Section("Google account setup") {
-                        Text("This preset connects to a private bridge you operate. Sign in to Google inside the official Antigravity runtime on that host. Synapse does not bundle a bridge or receive your Google credentials.")
-                        Link("Antigravity setup guide", destination: URL(string: "https://antigravity.google/docs/install/")!)
-                    }.font(.footnote)
-                }
-                if preset.id == "copilot" {
-                    Section("Copilot connection") {
-                        Text("Requires your own authorized runtime bridge. GitHub account sign-in is not built into this app.")
-                    }.font(.footnote)
-                }
-                modelSection
-                Section {
-                    if !feedback.isEmpty {
-                        Text(feedback).font(.footnote).foregroundStyle(.secondary)
+                if canConfigure {
+                    providerSection
+                    credentialSection
+                    if preset.id == "copilot" {
+                        Section("Copilot connection") {
+                            Text("Requires your own authorized runtime bridge. GitHub account sign-in is not built into this app.")
+                        }.font(.footnote)
                     }
-                    if let issue = endpointIssue {
-                        Text(issue).font(.footnote).foregroundStyle(.orange)
+                    modelSection
+                    Section {
+                        if !feedback.isEmpty {
+                            Text(feedback).font(.footnote).foregroundStyle(.secondary)
+                        }
+                        if let issue = endpointIssue {
+                            Text(issue).font(.footnote).foregroundStyle(.orange)
+                        }
+                    }
+                } else {
+                    Section("Not connected in Synapse") {
+                        LabeledContent("Service", value: preset.name)
+                        LabeledContent("Saved name", value: name)
+                        Text("The old configuration is kept but is not used. To remove it and its saved credential, delete the connection from the Providers list.")
+                            .font(.footnote).foregroundStyle(.secondary)
+                        Link("Open official Antigravity", destination: URL(string: "https://antigravity.google.com")!)
                     }
                 }
             }
@@ -890,16 +908,18 @@ private struct AddProvider: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { discovery?.cancel(); dismiss() }
+                    Button(canConfigure ? "Cancel" : "Done") { discovery?.cancel(); dismiss() }
                 }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Save", action: save)
-                        .accessibilityIdentifier("connection.save")
-                        .disabled(!connectable || connection.name.isEmpty || connection.model.isEmpty || busy)
+                if canConfigure {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Save", action: save)
+                            .accessibilityIdentifier("connection.save")
+                            .disabled(!connectable || connection.name.isEmpty || connection.model.isEmpty || busy)
+                    }
                 }
             }
             .onAppear {
-                if let existing {
+                if canConfigure, let existing {
                     do { hasStoredKey = !(try Secrets.load(existing.id)).isEmpty }
                     catch { feedback = error.localizedDescription }
                 }
@@ -923,7 +943,7 @@ private struct AddProvider: View {
         Section("Provider") {
             if existing == nil {
                 Picker("Service", selection: Binding(get: { preset.id }, set: choose)) {
-                    ForEach(Preset.all) { Text($0.name).tag($0.id) }
+                    ForEach(Preset.availableForInference) { Text($0.name).tag($0.id) }
                 }
             } else {
                 LabeledContent("Service", value: preset.name)
@@ -1016,11 +1036,11 @@ private struct AddProvider: View {
     }
 
     private func choose(_ id: String) {
-        guard !busy, preset.id != id, let candidate = Preset.all.first(where: { $0.id == id }) else { return }
+        guard !busy, preset.id != id, let candidate = Preset.availableForInference.first(where: { $0.id == id }) else { return }
         preset = candidate
         endpoint = candidate.endpoint
         name = candidate.name
-        model = Self.defaultModel(candidate.id)
+        model = ""
         key = ""
         bearer = false
         clearStoredKey = false

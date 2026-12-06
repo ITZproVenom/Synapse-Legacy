@@ -8,13 +8,17 @@ public struct Preset: Identifiable, Sendable {
     public let id: String, name: String, endpoint: String
     public let wire: Wire
     public init(_ id: String, _ name: String, _ endpoint: String, _ wire: Wire = .openAI) { self.id=id; self.name=name; self.endpoint=endpoint; self.wire=wire }
+    /// Preserves recognition of saved records without offering an unsupported connection.
+    public static func supportsInference(_ id: String) -> Bool { id.lowercased() != "antigravity" }
+    public static var availableForInference: [Preset] { all.filter { supportsInference($0.id) } }
+
     public static let all: [Preset] = [
         .init("openai","OpenAI","https://api.openai.com/v1"), .init("responses","OpenAI Responses","https://api.openai.com/v1",.responses),
         .init("anthropic","Anthropic","https://api.anthropic.com/v1",.anthropic), .init("gemini","Google Gemini","https://generativelanguage.googleapis.com/v1beta",.gemini),
         .init("xai","xAI","https://api.x.ai/v1"), .init("kimi","Kimi / Moonshot","https://api.moonshot.ai/v1"), .init("kimicode","Kimi Code (plan key)","https://api.kimi.ai/coding/v1"),
         .init("minimax","MiniMax","https://api.minimax.io/anthropic/v1",.anthropic), .init("deepseek","DeepSeek","https://api.deepseek.com/v1"), .init("qwen","Qwen / DashScope","https://dashscope-intl.aliyuncs.com/compatible-mode/v1"),
         .init("mistral","Mistral","https://api.mistral.ai/v1"), .init("groq","Groq","https://api.groq.com/openai/v1"), .init("siliconflow","SiliconFlow","https://api.siliconflow.com/v1"), .init("openrouter","OpenRouter","https://openrouter.ai/api/v1"),
-        .init("ollama","Ollama","http://localhost:11434/v1"), .init("vllm","vLLM","http://localhost:8000/v1"), .init("litellm","LiteLLM","http://localhost:4000/v1"), .init("custom","Custom endpoint","https://example.com/v1"), .init("custom-anthropic","Custom Anthropic","https://example.com/v1",.anthropic), .init("antigravity","Google Antigravity (official runtime bridge)","https://your-bridge.example/v1"), .init("copilot","GitHub Copilot (authorized bridge)","https://your-bridge.example/v1")
+        .init("ollama","Ollama","http://localhost:11434/v1"), .init("vllm","vLLM","http://localhost:8000/v1"), .init("litellm","LiteLLM","http://localhost:4000/v1"), .init("custom","Custom endpoint","https://example.com/v1"), .init("custom-anthropic","Custom Anthropic","https://example.com/v1",.anthropic), .init("antigravity","Google Antigravity","https://your-bridge.example/v1"), .init("copilot","GitHub Copilot (authorized bridge)","https://your-bridge.example/v1")
     ]
 }
 public struct Agent: Codable, Identifiable, Hashable, Sendable {
@@ -84,6 +88,9 @@ public struct HTTPClient: ModelClient {
     }
 
     func request(_ a: Agent, path: String, method: String = "GET", body: [String:Any]? = nil) throws -> URLRequest {
+        guard Preset.supportsInference(a.preset) else {
+            throw CoreError("Antigravity isn’t connected in Synapse. Open the official app from Providers.")
+        }
         guard let base = Self.endpointURL(a.endpoint) else { throw CoreError(Self.invalidBaseURL) }
         let secret = try key(a.id)
         guard !secret.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) else {

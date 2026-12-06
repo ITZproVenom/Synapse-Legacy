@@ -5,12 +5,12 @@ Synapse distinguishes three ways to use Antigravity. They do not share credentia
 | Route | Signs in where? | What Synapse can do today |
 | --- | --- | --- |
 | **Open official Antigravity** | On Google's own website in your browser. | The link opens the official web app. It does not sign Synapse in or add an agent to your Synapse team. |
-| **Private Antigravity bridge** | The official `agy` runtime on a host you control completes Google's sign-in. | The bridge preset can be configured with a separately issued bridge token. An authenticated, sandboxed host running the official runtime has not been deployed or verified for Synapse. |
+| **Private Antigravity bridge** | The official `agy` runtime on a host you control completes Google's sign-in. | Synapse does not have a compatible ACP client or verified host. The old raw chat preset is disabled and saved credentials and configuration are not removed automatically. |
 | **Managed Antigravity Agent** | A separate Gemini API project authenticates with its API key. | This is a supported Google API option, documented here for future implementation. It is not wired into Synapse and does not use your personal Antigravity plan. |
 
 ## Open the official web app
 
-Choose **Open official Antigravity** in the provider setup, or open [Google Antigravity](https://antigravity.google.com) in Safari. Google handles the entire login. Synapse does not receive the account password, browser session, OAuth token, or an authorization code. Google's [Remote Control](https://antigravity.google/docs/remote-control/) can operate an eligible running host session; [Remote Agents](https://antigravity.google/docs/remote-agents/) is a distinct hosted feature with Google's own plan and rollout requirements.
+Choose **Open official Antigravity** in the Providers tab, or open [Google Antigravity](https://antigravity.google.com) in Safari. Google handles the entire login. Synapse does not receive the account password, browser session, OAuth token, or an authorization code. Google's [Remote Control](https://antigravity.google/docs/remote-control/) can operate an eligible running host session; [Remote Agents](https://antigravity.google/docs/remote-agents/) is a distinct hosted feature with Google's own plan and rollout requirements.
 
 ## Private bridge: supported design, not an active connection
 
