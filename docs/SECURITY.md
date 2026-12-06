@@ -20,6 +20,13 @@ Synapse, not a model, determines which scoped data crosses provider boundaries. 
 
 There is no need for public-key encryption in the local-only vault. For a future Synapse-to-Synapse encrypted export or sync endpoint, evaluate Apple's iOS 26+ CryptoKit hybrid HPKE suite (X-Wing = ML-KEM-768 + X25519, HKDF-SHA256, AES-256-GCM). Use the suite directly rather than reproducing its composition. Do not ship this feature until recipient keys can be independently authenticated and protected against substitution, and sender identity, version binding, replay handling, rotation and recovery have been designed and verified. Base-mode HPKE alone does not authenticate the sender. Do not negotiate a silent downgrade; unsupported devices can use the local vault but must not claim post-quantum export or sync. No custom tunnel to external providers.
 
+## End-to-end release rules
+
+- **Local only:** If offered, infer on-device and block all outbound providers, tools, sync and analytics for the entire run. Refuse an unavailable local model without falling back to a cloud provider. A local server on another device is a separate recipient, not on-device inference.
+- **Cloud inference:** Label each cloud provider that receives content before sending it, including secondary Council participants. Show a distinct warning before switching a local conversation to a remote provider. HTTPS protects traffic in transit; the provider can read and process it. Never label a cloud conversation or its model handoffs as end-to-end encrypted.
+- **Private sharing or sync:** Do not enable server-mediated history sync or credential sync until the data is encrypted on the sender and only intended user-controlled devices can decrypt it. A relay must never receive plaintext or decryption keys. Authenticate device keys before trusting them; reject unverified device additions and modified envelopes without retrying in plaintext. Do not cache decrypted payloads on the relay or leak titles, snippets or credentials in notifications. Disclose remaining metadata and decide on recovery and device removal before launch. Removed devices cannot be made to forget data already decrypted.
+- **Verification:** Prove local-only sends no network requests, cross-provider sharing is disclosed, valid paired devices can decrypt, and the relay, unknown devices and modified envelopes cannot. Keep encrypted sync unavailable until those checks pass.
+
 ## Acceptance checks
 
 - Round trip and randomized ciphertext; reject modified ciphertext/header/tag, wrong key, swapped record IDs, malformed payloads and unsupported versions.
