@@ -22,6 +22,12 @@ targets:
       - App
       - path: Media/synapse-opening.m4a
         buildPhase: resources
+      - path: Legal/Synapse-Third-Party-Notices-1.txt
+        buildPhase: resources
+      - path: Legal/Synapse-Third-Party-Notices-2.txt
+        buildPhase: resources
+      - path: Legal/Synapse-Third-Party-Notices-3.txt
+        buildPhase: resources
     dependencies:
       - package: SynapseCore
         product: SynapseCore

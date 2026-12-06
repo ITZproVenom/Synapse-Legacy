@@ -10,6 +10,9 @@ struct SynapseOpeningMark: View {
     @State private var progress = 1.0
     @State private var replay = 0
     @State private var showScene = false
+    @State private var openingRun: UUID?
+    @State private var hasStartedMotion = false
+    @State private var handoff: Task<Void, Never>?
     @State private var player: AVAudioPlayer?
     private let duration = 2.85
 
@@ -30,9 +33,14 @@ struct SynapseOpeningMark: View {
                     .fill(Color(red: 0.045, green: 0.030, blue: 0.105))
                 OpeningArtwork(progress: reduceMotion ? 1 : progress)
                     .environment(\.colorScheme, .dark)
-                if showScene && !reduceMotion {
-                    SynapseOpeningScene()
-                        .transition(.opacity)
+                if let openingRun, !reduceMotion {
+                    SynapseOpeningScene { prepared in beginMotion(run: openingRun, prepared: prepared) }
+                        .id(openingRun)
+                        .opacity(showScene ? 1 : 0)
+                    if !hasStartedMotion {
+                        OpeningArtwork(progress: 1)
+                            .environment(\.colorScheme, .dark)
+                    }
                 }
             }
             .frame(height: 196)
@@ -62,23 +70,50 @@ struct SynapseOpeningMark: View {
                 // Let the simulator attach to a stable first-run view before motion starts.
                 do { try await Task.sleep(for: .seconds(1)) } catch { return }
             }
-            stopSound()
+            endOpening()
+            let run = UUID()
             var reset = Transaction()
             reset.disablesAnimations = true
-            withTransaction(reset) { progress = 0; showScene = true }
-            do { try await Task.sleep(nanoseconds: 22_000_000) } catch { return }
-            if !recordingFixture && allowSound && scenePhase == .active { startSound() }
-            withAnimation(.linear(duration: duration)) { progress = 1 }
-            do { try await Task.sleep(nanoseconds: 1_630_000_000) } catch { return }
-            withAnimation(.easeInOut(duration: 0.42)) { showScene = false }
-            do { try await Task.sleep(nanoseconds: 1_230_000_000) } catch { return }
-            stopSound()
+            withTransaction(reset) { progress = 0; openingRun = run }
+            // Preparation is never a startup gate. Fall back to the finished mark.
+            do { try await Task.sleep(for: .seconds(2)) } catch { return }
+            if openingRun == run, !hasStartedMotion { endOpening() }
         }
-        .onDisappear { stopSound(); showScene = false }
+        .onDisappear { endOpening() }
         .onChange(of: allowSound) { _, value in if !value { stopSound() } }
-        .onChange(of: scenePhase) { _, phase in if phase != .active { stopSound() } }
-        .onChange(of: reduceMotion) { _, value in
-            if value { stopSound(); showScene = false; progress = 1 }
+        .onChange(of: scenePhase) { _, phase in if phase != .active { endOpening() } }
+        .onChange(of: reduceMotion) { _, value in if value { endOpening() } }
+    }
+
+    private func beginMotion(run: UUID, prepared: Bool) -> Bool {
+        guard openingRun == run, !hasStartedMotion, !reduceMotion, scenePhase == .active else { return false }
+        guard prepared else { endOpening(); return false }
+        hasStartedMotion = true
+        showScene = true
+        if !recordingFixture && allowSound { startSound() }
+        withAnimation(.linear(duration: duration)) { progress = 1 }
+        handoff = Task { @MainActor in
+            do { try await Task.sleep(for: .milliseconds(1630)) } catch { return }
+            guard openingRun == run else { return }
+            withAnimation(.easeInOut(duration: 0.42)) { showScene = false }
+            do { try await Task.sleep(for: .milliseconds(1230)) } catch { return }
+            guard openingRun == run else { return }
+            endOpening()
+        }
+        return true
+    }
+
+    private func endOpening() {
+        handoff?.cancel()
+        handoff = nil
+        stopSound()
+        var reset = Transaction()
+        reset.disablesAnimations = true
+        withTransaction(reset) {
+            openingRun = nil
+            hasStartedMotion = false
+            showScene = false
+            progress = 1
         }
     }
 

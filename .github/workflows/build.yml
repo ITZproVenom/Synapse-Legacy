@@ -189,6 +189,9 @@ jobs:
           EXECUTABLE="$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$APP/Info.plist")"
           test -x "$APP/$EXECUTABLE"
           test -s "$APP/synapse-opening.m4a"
+          for part in 1 2 3; do
+            test -s "$APP/Synapse-Third-Party-Notices-$part.txt"
+          done
           xcrun lipo "$APP/$EXECUTABLE" -verify_arch arm64
           test ! -e "$APP/embedded.mobileprovision"
 
