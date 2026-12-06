@@ -174,12 +174,18 @@ jobs:
           unzip -p "$OUTPUT_DIR/Synapse-unsigned.ipa" Payload/Synapse.app/Info.plist \
             > "$STAGING/Archived-Info.plist"
           plutil -lint "$STAGING/Archived-Info.plist"
-          python3 - "$STAGING/Archived-Info.plist" <<'PY'
+          python3 - "$STAGING/Archived-Info.plist" "$EXECUTABLE" <<'PY'
           import plistlib
           import sys
 
           with open(sys.argv[1], "rb") as file:
-              ats = plistlib.load(file)["NSAppTransportSecurity"]
+              info = plistlib.load(file)
+          assert info["CFBundleIdentifier"] == "app.synapse.collective", "Wrong app identifier"
+          assert info["CFBundleExecutable"] == sys.argv[2], "Unexpected app executable"
+          assert info["CFBundleSupportedPlatforms"] == ["iPhoneOS"], "IPA must target physical iOS devices"
+          assert info["MinimumOSVersion"] == "17.0", "Unexpected minimum iOS version"
+          assert info["CFBundleShortVersionString"] and info["CFBundleVersion"], "Missing build version"
+          ats = info["NSAppTransportSecurity"]
           assert all(not ats.get(key, False) for key in (
               "NSAllowsArbitraryLoads",
               "NSAllowsArbitraryLoadsForMedia",
