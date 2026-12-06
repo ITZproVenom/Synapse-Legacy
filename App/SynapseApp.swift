@@ -458,16 +458,7 @@ struct ChatView: View {
                                 WorkspaceOnboarding(hasModels: !w.agents.isEmpty,
                                                     openSetup: w.agents.isEmpty ? openProviders : openCollective)
                             } else {
-                                VStack(alignment: .leading, spacing: 6) {
-                                    Text("Start a task")
-                                        .font(.title2.weight(.semibold))
-                                        .accessibilityAddTraits(.isHeader)
-                                    Text("Write below or check who receives your task in Sending details.")
-                                        .font(.subheadline)
-                                        .foregroundStyle(.secondary)
-                                }
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(.vertical, 12)
+                                readyWorkspace
                             }
                         }
                         ForEach(w.messages.indices, id: \.self) { index in message(w.messages[index]) }
@@ -542,6 +533,64 @@ struct ChatView: View {
                 Text("This removes saved messages and activity from this iPhone. It does not delete anything already sent to a provider.")
             }
         }
+    }
+
+    private var readyWorkspace: some View {
+        VStack(alignment: .leading, spacing: 24) {
+            VStack(alignment: .leading, spacing: 8) {
+                Label("Team ready", systemImage: "checkmark.circle")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                Text("Start a task")
+                    .font(.largeTitle.weight(.bold))
+                    .accessibilityAddTraits(.isHeader)
+                Text(w.mode.explanation)
+                    .font(.body)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            VStack(alignment: .leading, spacing: 0) {
+                Text("Draft starters")
+                    .font(.headline)
+                    .accessibilityAddTraits(.isHeader)
+                    .padding(.bottom, 4)
+                draftStarter("Compare options", symbol: "arrow.left.arrow.right", id: "compare",
+                             draft: "Help me compare these options. List the trade-offs and recommend one: ")
+                Divider()
+                draftStarter("Make a plan", symbol: "list.bullet.clipboard", id: "plan",
+                             draft: "Make a practical plan for this goal. Give me the first three steps: ")
+            }
+            .padding(16)
+            .background(Color(uiColor: .secondarySystemBackground),
+                        in: RoundedRectangle(cornerRadius: 20))
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.vertical, 16)
+    }
+
+    private func draftStarter(_ title: String, symbol: String, id: String, draft: String) -> some View {
+        Button {
+            guard prompt.isEmpty, !w.running else { return }
+            prompt = draft
+            composing = true
+        } label: {
+            HStack(spacing: 12) {
+                Label(title, systemImage: symbol)
+                    .multilineTextAlignment(.leading)
+                Spacer(minLength: 8)
+                Image(systemName: "arrow.down.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+            }
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!prompt.isEmpty || w.running)
+        .accessibilityHint("Adds a starter to your draft without sending it")
+        .accessibilityIdentifier("workspace.starter." + id)
     }
 
     private func message(_ m: Message) -> some View {

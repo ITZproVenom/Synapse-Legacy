@@ -1,6 +1,23 @@
 import XCTest
 
 final class WorkspaceOnboardingUITests: XCTestCase {
+    func testStarterFillsDraftWithoutSending() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-synapse-calculator-ui-fixture"]
+        app.launch()
+
+        let starter = app.buttons["workspace.starter.plan"]
+        XCTAssertTrue(starter.waitForExistence(timeout: 8))
+        if !starter.isHittable { app.swipeUp() }
+        starter.tap()
+
+        let composer = app.descendants(matching: .any).matching(identifier: "workspace.composer").firstMatch
+        XCTAssertTrue(composer.waitForExistence(timeout: 5))
+        XCTAssertTrue((composer.value as? String)?.contains("Make a practical plan") == true)
+        XCTAssertFalse(app.staticTexts["workspace.prompt"].exists)
+    }
+
     func testExploreCouncilBeforeConnectingAProvider() {
         continueAfterFailure = false
         let app = XCUIApplication()

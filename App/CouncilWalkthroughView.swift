@@ -26,8 +26,8 @@ struct CouncilWalkthroughView: View {
 
         var explanation: String {
             switch self {
-            case .draft: return "Each model starts with its own answer."
-            case .critique: return "The models review each other’s drafts and point out gaps."
+            case .draft: return "The lead writes a first draft for the specialist to review."
+            case .critique: return "The specialist reads the draft and points out what's missing."
             case .synthesis: return "The lead combines the strongest ideas into one answer."
             }
         }
@@ -36,13 +36,11 @@ struct CouncilWalkthroughView: View {
             switch self {
             case .draft:
                 return [
-                    ("Model A", "Walk to breakfast, then spend the morning outdoors."),
-                    ("Model B", "Pick a free museum and keep some money for lunch.")
+                    ("Lead model", "Walk to breakfast, then spend the morning outdoors.")
                 ]
             case .critique:
                 return [
-                    ("A reviews B", "Check whether the museum opens on Sunday."),
-                    ("B reviews A", "Include a backup if it rains, and leave room in the budget for transit.")
+                    ("Specialist", "Plan for rain: check when the free museum opens, and leave enough money for a bus ride home.")
                 ]
             case .synthesis:
                 return [
