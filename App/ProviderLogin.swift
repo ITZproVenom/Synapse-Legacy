@@ -2,12 +2,13 @@ import CryptoKit
 import Foundation
 import Security
 import SwiftUI
+import SynapseCore
 
 /// A short-lived, single authorization attempt. The verifier stays on this device.
 struct OpenRouterAuthorization {
     let url: URL
     private let verifier: String
-    private let started: ContinuousClock.Instant
+    private var gate = OpenRouterCodeAttempt()
 
     init() throws {
         var bytes = [UInt8](repeating: 0, count: 32)
@@ -18,7 +19,6 @@ struct OpenRouterAuthorization {
         guard status == errSecSuccess else { throw LoginError.randomUnavailable }
 
         verifier = Self.base64URL(Data(bytes))
-        started = ContinuousClock().now
         let digest = SHA256.hash(data: Data(verifier.utf8))
         var components = URLComponents()
         components.scheme = "https"
@@ -35,14 +35,12 @@ struct OpenRouterAuthorization {
         self.url = url
     }
 
-    var expired: Bool { started.duration(to: ContinuousClock().now) >= .seconds(600) }
-
-    func exchange(_ entered: String) async throws -> String {
-        guard !expired else { throw LoginError.expired }
-        let code = entered.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !code.isEmpty, code.utf8.count <= 4096,
-              code.rangeOfCharacter(from: .whitespacesAndNewlines.union(.controlCharacters)) == nil
-        else { throw LoginError.invalidCode }
+    mutating func prepareExchange(_ entered: String) throws -> URLRequest {
+        let code: String
+        do { code = try gate.claim(entered) }
+        catch OpenRouterCodeAttempt.ClaimError.invalidCode { throw LoginError.invalidCode }
+        catch OpenRouterCodeAttempt.ClaimError.expired { throw LoginError.expired }
+        catch { throw LoginError.alreadySubmitted }
 
         guard let endpoint = URL(string: "https://openrouter.ai/api/v1/auth/keys") else {
             throw LoginError.badConfiguration
@@ -55,6 +53,11 @@ struct OpenRouterAuthorization {
             code: code, code_verifier: verifier, code_challenge_method: "S256"
         ))
 
+        return request
+    }
+
+    static func exchange(_ request: URLRequest) async throws -> String {
+        try Task.checkCancellation()
         let configuration = URLSessionConfiguration.ephemeral
         configuration.httpShouldSetCookies = false
         configuration.httpCookieStorage = nil
@@ -119,7 +122,7 @@ private final class RejectExchangeRedirects: NSObject, URLSessionTaskDelegate, @
 }
 
 private enum LoginError: LocalizedError {
-    case randomUnavailable, badConfiguration, invalidCode, expired, rejected, rateLimited, network, badResponse
+    case randomUnavailable, badConfiguration, invalidCode, expired, alreadySubmitted, rejected, rateLimited, network, badResponse
 
     var errorDescription: String? {
         switch self {
@@ -127,9 +130,10 @@ private enum LoginError: LocalizedError {
         case .badConfiguration: return "The official OpenRouter sign-in address couldn’t be loaded."
         case .invalidCode: return "Paste only the authorization code shown by OpenRouter."
         case .expired: return "This sign-in attempt expired. Start a new one."
-        case .rejected: return "OpenRouter didn’t accept this code. It may already be used or belong to another sign-in attempt."
-        case .rateLimited: return "OpenRouter is limiting sign-in requests. Wait a moment before retrying."
-        case .network: return "Couldn’t reach OpenRouter. Check your connection and try again."
+        case .alreadySubmitted: return "This sign-in attempt has already been submitted. Start a new one."
+        case .rejected: return "OpenRouter didn’t accept this code. Start a new sign-in."
+        case .rateLimited: return "OpenRouter is limiting sign-in requests. Wait a moment before starting a new one."
+        case .network: return "Couldn’t confirm the exchange. Check your OpenRouter keys before starting a new sign-in."
         case .badResponse: return "OpenRouter didn’t return a usable key. Check your OpenRouter key settings before trying again."
         }
     }
@@ -166,7 +170,7 @@ struct OpenRouterLoginSheet: View {
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                     }
-                    if attempt != nil {
+                    if attempt != nil || task != nil {
                         Section("2. Enter the one-time code") {
                             SecureField("Authorization code", text: $code)
                                 .textInputAutocapitalization(.never)
@@ -215,6 +219,7 @@ struct OpenRouterLoginSheet: View {
     private func begin() {
         code = ""
         status = nil
+        attempt = nil
         do {
             let request = try OpenRouterAuthorization()
             attempt = request
@@ -225,22 +230,34 @@ struct OpenRouterLoginSheet: View {
     }
 
     private func exchange() {
-        guard task == nil, let attempt else { return }
-        let submitted = code
+        guard task == nil, var attempt else { return }
+        defer { code = "" }
         status = nil
+        let request: URLRequest
+        do {
+            request = try attempt.prepareExchange(code)
+        } catch LoginError.invalidCode {
+            status = LoginError.invalidCode.errorDescription
+            return
+        } catch {
+            self.attempt = nil
+            status = (error as? LoginError)?.errorDescription ?? LoginError.badConfiguration.errorDescription
+            return
+        }
+        // A valid submission consumes the attempt before any network request. Do not
+        // retry a code after a timeout: the provider may already have created its key.
+        self.attempt = nil
         task = Task { @MainActor in
             defer { task = nil }
             do {
-                let key = try await attempt.exchange(submitted)
+                let key = try await OpenRouterAuthorization.exchange(request)
                 try Task.checkCancellation()
-                code = ""
-                self.attempt = nil
                 pendingKey = key
                 saveKey()
             } catch is CancellationError {
                 // Dismissal cancels the request, so no update or save is needed.
             } catch {
-                status = error.localizedDescription
+                status = (error as? LoginError)?.errorDescription ?? LoginError.badResponse.errorDescription
             }
         }
     }
@@ -264,3 +281,4 @@ struct OpenRouterLoginSheet: View {
         pendingKey = nil
     }
 }
+
