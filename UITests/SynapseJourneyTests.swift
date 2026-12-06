@@ -34,16 +34,20 @@ final class SynapseJourneyTests: XCTestCase {
         XCTAssertTrue(collective.waitForExistence(timeout: 8))
         collective.tap()
         XCTAssertTrue(savedModel.waitForExistence(timeout: 8))
-        XCTAssertTrue(app.staticTexts["LEAD"].exists)
+        let lead = app.descendants(matching: .any).matching(identifier: "collective.lead").firstMatch
+        XCTAssertTrue(lead.waitForExistence(timeout: 8))
+        XCTAssertTrue(lead.label.contains("synapse-ci-local"), "The saved model should be the lead")
 
         app.terminate()
         app.launch()
         XCTAssertTrue(tabs.buttons["Collective"].waitForExistence(timeout: 10))
         tabs.buttons["Collective"].tap()
         XCTAssertTrue(savedModel.waitForExistence(timeout: 8))
-        XCTAssertTrue(app.staticTexts["LEAD"].exists, "Selected lead should survive relaunch")
+        XCTAssertTrue(lead.waitForExistence(timeout: 8), "Selected lead should survive relaunch")
+        XCTAssertTrue(lead.label.contains("synapse-ci-local"), "The same model should still be the lead")
         app.buttons["collective.remove"].tap()
-        XCTAssertTrue(app.staticTexts["Select specialists below or connect a provider."].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["Build your team"].waitForExistence(timeout: 8))
+        XCTAssertFalse(lead.exists, "The team should have no lead after removal")
         XCTAssertTrue(savedModel.exists, "Removing from the team preserves the connection")
     }
 
