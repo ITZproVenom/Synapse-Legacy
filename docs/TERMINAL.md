@@ -1,6 +1,6 @@
 # Human-operated terminal: design and gates
 
-Synapse does not yet connect to SSH servers or offer terminal access. The core host-pin policy is a foundation, not a connection or a terminal.
+Synapse does not yet connect to SSH servers or offer terminal access. **Providers → SSH setup preview** checks the host, port, and fingerprint format locally. It doesn’t save a connection, contact the host, or verify its identity.
 
 ## Host trust
 

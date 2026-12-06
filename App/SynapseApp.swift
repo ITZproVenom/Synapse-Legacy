@@ -760,6 +760,12 @@ struct ConnectionsView: View {
                         editor = ProviderSheet()
                     }.disabled(w.running)
                 }
+                Section("Developer tools") {
+                    NavigationLink(destination: TerminalSetupView()) {
+                        Label("SSH setup preview", systemImage: "terminal")
+                    }
+                    .accessibilityIdentifier("terminal.setup")
+                }
                 Section("Provider catalog") {
                     ForEach(Preset.availableForInference) { preset in
                         Button { editor = ProviderSheet(preset: preset) } label: {
