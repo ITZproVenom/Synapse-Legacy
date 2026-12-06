@@ -14,7 +14,8 @@ enum Secrets {
     private static func query(_ id: UUID) -> [String: Any] {
         [kSecClass as String: kSecClassGenericPassword,
          kSecAttrService as String: "Synapse.Provider",
-         kSecAttrAccount as String: id.uuidString]
+         kSecAttrAccount as String: id.uuidString,
+         kSecAttrSynchronizable as String: false]
     }
 
     static func load(_ id: UUID) throws -> String {
@@ -42,7 +43,11 @@ enum Secrets {
         if key.isEmpty { try remove(id); return }
         let q = query(id)
         let data = Data(key.utf8)
-        let status = SecItemUpdate(q as CFDictionary, [kSecValueData as String: data] as CFDictionary)
+        let attributes: [String: Any] = [
+            kSecValueData as String: data,
+            kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
+        ]
+        let status = SecItemUpdate(q as CFDictionary, attributes as CFDictionary)
         if status == errSecItemNotFound {
             var item = q
             item[kSecValueData as String] = data
@@ -922,8 +927,9 @@ struct ConnectionsView: View {
                     Link("Official runtime setup", destination: URL(string: "https://antigravity.google/docs/install/")!)
                 }
                 Section {
-                    Label("Saved credentials stay in the Keychain on this iPhone.", systemImage: "lock.shield")
-                    Text("Only enter model API keys or the separate access token for a bridge you control. Never enter your account password here.")
+                    Label("Provider keys and tokens are saved on this iPhone.", systemImage: "lock.shield")
+                    Text("Synapse saves API keys and authorized tokens in the device Keychain, not website passwords. For website sign-in, use Apple Passwords in your own browser. Models do not get access to those passwords.")
+                    Text("Apple Passwords may sync if you enable iCloud Passwords & Keychain.")
                 }
                 .font(.footnote).foregroundStyle(.secondary)
             }
