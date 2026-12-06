@@ -8,7 +8,7 @@ Open the successful workflow run and download the **Synapse-iOS** artifact. The 
 
 - `Synapse-unsigned.ipa` for physical iPhones, not the simulator.
 - `Synapse-unsigned.ipa.sha256` for verifying the IPA after extraction.
-- `Synapse-simulator.png` from the launch smoke test.
+- `Appearance/light/` and `Appearance/dark/` with simulator captures from the seeded Council journey.
 
 The unsigned IPA is **not** ready to install directly: it needs valid iOS signing and provisioning. CI verifies compilation, package tests, simulator launch, and IPA structure. It doesn't verify live services, real-device behavior, or distribution signing. The workflow does not publish a GitHub Release, submit to TestFlight, or install on a device.
 

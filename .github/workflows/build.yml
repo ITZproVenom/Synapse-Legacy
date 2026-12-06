@@ -125,12 +125,31 @@ jobs:
           [[ "$PID" =~ ^[0-9]+$ ]]
           sleep 3
           kill -0 "$PID"
-          xcrun simctl io "$SIMULATOR_ID" screenshot "$OUTPUT_DIR/Synapse-simulator.png"
+          xcrun simctl ui "$SIMULATOR_ID" appearance light
           xcodebuild -project Synapse.xcodeproj -scheme Synapse \
             -configuration Debug -sdk iphonesimulator \
             -destination "platform=iOS Simulator,id=$SIMULATOR_ID" \
             -parallel-testing-enabled NO \
-            -derivedDataPath "$DERIVED_DATA" test
+            -derivedDataPath "$DERIVED_DATA" \
+            -resultBundlePath "$RUNNER_TEMP/Synapse-light.xcresult" test
+
+          xcrun simctl ui "$SIMULATOR_ID" appearance dark
+          xcodebuild -project Synapse.xcodeproj -scheme Synapse \
+            -configuration Debug -sdk iphonesimulator \
+            -destination "platform=iOS Simulator,id=$SIMULATOR_ID" \
+            -parallel-testing-enabled NO \
+            -only-testing:SynapseUITests/CouncilExchangeUITests/testTwoProvidersExchangeDraftAndReview \
+            -derivedDataPath "$DERIVED_DATA" \
+            -resultBundlePath "$RUNNER_TEMP/Synapse-dark.xcresult" test-without-building
+
+          for appearance in light dark; do
+            destination="$OUTPUT_DIR/Appearance/$appearance"
+            mkdir -p "$destination"
+            xcrun xcresulttool export attachments \
+              --path "$RUNNER_TEMP/Synapse-$appearance.xcresult" \
+              --output-path "$destination"
+            test -n "$(find "$destination" -type f -name '*.png' -print -quit)"
+          done
 
       - name: Build an unsigned iPhone app
         run: |
@@ -157,7 +176,7 @@ jobs:
           plutil -lint "$STAGING/Archived-Info.plist"
           (cd "$OUTPUT_DIR" && shasum -a 256 Synapse-unsigned.ipa > Synapse-unsigned.ipa.sha256)
 
-      - name: Upload the IPA and simulator screenshot
+      - name: Upload the IPA and simulator screenshots
         uses: actions/upload-artifact@v7
         with:
           name: Synapse-iOS

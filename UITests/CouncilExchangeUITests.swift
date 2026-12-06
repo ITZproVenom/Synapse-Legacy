@@ -46,12 +46,13 @@ final class CouncilExchangeUITests: XCTestCase {
     }
 
     func testTwoProvidersExchangeDraftAndReview() {
-        let app = launchAndSend("success")
+        let app = launchAndSend("success", captureAppearance: true)
         let answer = app.staticTexts.matching(
             NSPredicate(format: "identifier == %@ AND label == %@", "workspace.answer", "Fixture synthesis AB9")
         ).firstMatch
         XCTAssertTrue(answer.waitForExistence(timeout: 15), "The lead must receive the specialist’s review to synthesize.")
 
+        capture("Workspace after synthesis", in: app)
         expandActivity(in: app)
         assertPhase("Fixture OpenAI · Draft", reply: "Fixture lead draft A7", in: app)
         assertPhase("Fixture Anthropic · Peer review 1", reply: "Fixture specialist review B8", in: app)
@@ -90,7 +91,14 @@ final class CouncilExchangeUITests: XCTestCase {
         XCTAssertFalse(app.staticTexts["Fixture OpenAI · Synthesis"].exists)
     }
 
-    private func launchAndSend(_ scenario: String) -> XCUIApplication {
+    private func capture(_ name: String, in app: XCUIApplication) {
+        let attachment = XCTAttachment(screenshot: app.screenshot())
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
+    private func launchAndSend(_ scenario: String, captureAppearance: Bool = false) -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["-synapse-council-ui-fixture", scenario]
@@ -100,6 +108,7 @@ final class CouncilExchangeUITests: XCTestCase {
         collective.tap()
         XCTAssertTrue(app.staticTexts["Fixture OpenAI"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["Fixture Anthropic"].exists)
+        if captureAppearance { capture("Collective with two models", in: app) }
         app.tabBars.buttons["Workspace"].tap()
         XCTAssertTrue(app.buttons["2 selected"].waitForExistence(timeout: 5))
         let composer = app.descendants(matching: .any).matching(identifier: "workspace.composer").firstMatch
