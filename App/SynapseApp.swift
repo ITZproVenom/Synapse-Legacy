@@ -1061,15 +1061,11 @@ private struct AddProvider: View {
             }
             TextField("Display name", text: $name)
             if customEndpointAllowed {
-                TextField("Server URL", text: $endpoint)
-                    .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
-                    .onChange(of: endpoint) { old, new in
-                        resetDiscovery()
-                        if URLComponents(string: old)?.host != URLComponents(string: new)?.host {
-                            key = ""
-                            clearStoredKey = false
-                        }
-                    }
+                TextField("Server URL", text: Binding(
+                    get: { endpoint },
+                    set: updateServerAddress
+                ))
+                .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
                 if isLocal {
                     Text("localhost refers to this iPhone. For a server on another device, use a reachable HTTPS address with a certificate trusted by iOS.")
                         .font(.footnote).foregroundStyle(.secondary)
@@ -1085,14 +1081,14 @@ private struct AddProvider: View {
 
     private var credentialSection: some View {
         Section("Credential") {
-            SecureField(isBridge ? "Bridge access token" : "API key", text: $key)
+            SecureField(isBridge ? "Bridge access token" : "API key", text: Binding(
+                get: { key },
+                set: updateCredentialDraft
+            ))
                 .textInputAutocapitalization(.never).autocorrectionDisabled()
             PasteButton(payloadType: String.self) { values in
                 if let value = values.first {
-                    key = value.trimmingCharacters(in: .whitespacesAndNewlines)
-                    usingOpenRouterLogin = false
-                    clearStoredKey = false
-                    resetDiscovery()
+                    updateCredentialDraft(value.trimmingCharacters(in: .whitespacesAndNewlines))
                 }
             }
             .labelStyle(.titleAndIcon)
@@ -1156,6 +1152,22 @@ private struct AddProvider: View {
         bearer = false
         clearStoredKey = false
         usingOpenRouterLogin = false
+        resetDiscovery()
+    }
+
+    private func updateServerAddress(_ value: String) {
+        let previous = targetEndpoint
+        endpoint = value
+        guard targetEndpoint != previous else { return }
+        // The same hostname can host distinct services on other ports or paths.
+        // Never take an unsaved credential to a different address.
+        updateCredentialDraft("")
+    }
+
+    private func updateCredentialDraft(_ value: String) {
+        key = value
+        usingOpenRouterLogin = false
+        clearStoredKey = false
         resetDiscovery()
     }
 
