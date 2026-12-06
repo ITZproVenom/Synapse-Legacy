@@ -525,8 +525,7 @@ struct ChatView: View {
                         .disabled(w.running || !w.historyCanAcceptChanges || w.messages.isEmpty)
                 }
             }
-            .confirmationDialog("Clear the conversation on this iPhone?", isPresented: $confirmClear,
-                                titleVisibility: .visible) {
+            .alert("Clear the conversation on this iPhone?", isPresented: $confirmClear) {
                 Button("Clear conversation", role: .destructive) { w.clear() }
                 Button("Cancel", role: .cancel) {}
             } message: {
@@ -726,9 +725,23 @@ struct ChatView: View {
                 Section("What can be sent") {
                     Text("Your task goes to the connections above.")
                     if !w.messages.isEmpty && !recipients.isEmpty {
-                        Toggle("Share recent history for this task", isOn: $w.includeHistory)
-                            .accessibilityIdentifier("workspace.historyPermission")
-                            .disabled(w.running || !w.historyCanAcceptChanges)
+                        Button {
+                            w.includeHistory.toggle()
+                        } label: {
+                            HStack(spacing: 12) {
+                                Text("Share recent history for this task")
+                                Spacer(minLength: 8)
+                                Text(w.includeHistory ? "On" : "Off")
+                                    .foregroundStyle(w.includeHistory ? Color.accentColor : Color.secondary)
+                                    .accessibilityHidden(true)
+                            }
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("workspace.historyPermission")
+                        .accessibilityValue(w.includeHistory ? "On" : "Off")
+                        .disabled(w.running || !w.historyCanAcceptChanges)
                         Text("Off by default. Permission clears after sending or changing the team or mode.")
                             .font(.footnote).foregroundStyle(.secondary)
                     }
@@ -835,14 +848,30 @@ struct TeamView: View {
             List {
                 Section {
                     if w.team.isEmpty {
-                        Text("Select specialists below or connect a provider.").foregroundStyle(.secondary)
+                        VStack(alignment: .leading, spacing: 6) {
+                            Label("Build your team", systemImage: "person.2")
+                                .font(.headline)
+                                .accessibilityAddTraits(.isHeader)
+                            Text("Add a model below to make it the lead. In Solo, only the lead answers. To work as a team, add another model and choose a team mode.")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .padding(.vertical, 6)
                     }
                     ForEach(w.team) { agent in
                         HStack {
-                            Text(w.team.first?.id == agent.id ? "LEAD" : "\((w.selected.firstIndex(of: agent.id) ?? 0) + 1)")
-                                .font(.caption2.monospaced().bold()).foregroundStyle(.primary)
-                                .padding(7).background(accent.opacity(0.12), in: RoundedRectangle(cornerRadius: 6))
-                            modelLabel(agent)
+                            Image(systemName: w.team.first?.id == agent.id ? "star.circle.fill" : "person.circle")
+                                .font(.title3)
+                                .foregroundStyle(accent)
+                                .accessibilityHidden(true)
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(w.team.first?.id == agent.id ? "Lead" : "Specialist")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(.secondary)
+                                modelLabel(agent)
+                            }
+                            .accessibilityElement(children: .combine)
                             Spacer()
                             Button("Remove from team", systemImage: "minus.circle") { w.deselect(agent) }
                                 .accessibilityIdentifier("collective.remove")
@@ -856,7 +885,7 @@ struct TeamView: View {
                     Text("The first model coordinates. Tap Edit to change the order.")
                 }
 
-                Section("Available specialists") {
+                Section("Available models") {
                     ForEach(w.unselected.filter { Preset.supportsInference($0.preset) }) { agent in
                         Button { w.select(agent) } label: {
                             HStack {
@@ -914,23 +943,54 @@ struct ConnectionsView: View {
     var body: some View {
         NavigationStack {
             List {
-                Section("Your connections") {
-                    if w.agents.isEmpty { Text("No providers connected yet.").foregroundStyle(.secondary) }
+                Section {
+                    if w.agents.isEmpty {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Image(systemName: "square.stack.3d.up")
+                                .font(.title2)
+                                .foregroundStyle(accent)
+                                .accessibilityHidden(true)
+                            Text("Connect your first model")
+                                .font(.title2.bold())
+                                .accessibilityAddTraits(.isHeader)
+                            Text("Choose a provider, then use an API key or supported sign-in to add a model to Synapse.")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .padding(.vertical, 8)
+                    }
                     ForEach(w.agents) { agent in
+                        let supportsInference = Preset.supportsInference(agent.preset)
+                        let providerName = Preset.all.first { $0.id == agent.preset }?.name
                         Button {
                             editor = ProviderSheet(existing: agent)
                         } label: {
-                            HStack {
+                            HStack(alignment: .firstTextBaseline, spacing: 12) {
                                 VStack(alignment: .leading, spacing: 4) {
-                                    Text(agent.name).font(.headline).foregroundStyle(.primary)
-                                    Text(Preset.supportsInference(agent.preset) ? agent.model : "Not connected in Synapse")
-                                        .font(.caption).foregroundStyle(.secondary)
+                                    Text(agent.name)
+                                        .font(.headline)
+                                        .foregroundStyle(.primary)
+                                    Text(supportsInference ? agent.model : "Not connected in Synapse")
+                                        .font(.subheadline)
+                                        .foregroundStyle(.secondary)
+                                    if let providerName, providerName != agent.name {
+                                        Text(providerName)
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                    }
                                 }
-                                Spacer()
-                                Image(systemName: "pencil").accessibilityHidden(true)
+                                .fixedSize(horizontal: false, vertical: true)
+                                Spacer(minLength: 8)
+                                Image(systemName: "chevron.right")
+                                    .font(.footnote.weight(.semibold))
+                                    .foregroundStyle(.secondary)
+                                    .accessibilityHidden(true)
                             }
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
                         }
-                        .accessibilityHint(Preset.supportsInference(agent.preset) ? "Edit or replace its credential" : "View connection status")
+                        .accessibilityHint(supportsInference ? "Edit model or replace its credential" : "View connection status")
                         .disabled(w.running)
                         .swipeActions(allowsFullSwipe: false) {
                             Button("Delete", role: .destructive) { pendingDeletion = agent }
@@ -939,7 +999,12 @@ struct ConnectionsView: View {
                     }
                     Button("Connect provider", systemImage: "plus.circle.fill") {
                         editor = ProviderSheet()
-                    }.disabled(w.running)
+                    }
+                    .frame(minHeight: 44)
+                    .accessibilityIdentifier("providers.connect")
+                    .disabled(w.running)
+                } header: {
+                    Text(w.agents.isEmpty ? "Your connections" : "Your connections (\(w.agents.count))")
                 }
                 Section("Developer tools") {
                     NavigationLink(destination: TerminalSetupView()) {

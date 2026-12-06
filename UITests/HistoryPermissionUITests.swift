@@ -35,13 +35,13 @@ final class HistoryPermissionUITests: XCTestCase {
         let details = app.buttons["workspace.sendDetails"]
         XCTAssertTrue(details.waitForExistence(timeout: 10))
         details.tap()
-        let permission = app.switches["workspace.historyPermission"]
+        let permission = app.buttons["workspace.historyPermission"]
         if !permission.isHittable { app.swipeUp() }
         XCTAssertTrue(permission.waitForExistence(timeout: 5))
-        XCTAssertEqual(permission.value as? String, "0")
+        XCTAssertEqual(permission.value as? String, "Off")
         if turnOn {
-            permission.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
-            let enabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "1"), object: permission)
+            permission.tap()
+            let enabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "On"), object: permission)
             XCTAssertEqual(XCTWaiter.wait(for: [enabled], timeout: 5), .completed)
         }
         app.navigationBars["Sending details"].buttons["Done"].tap()

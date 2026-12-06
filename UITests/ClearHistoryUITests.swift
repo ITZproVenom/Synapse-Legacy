@@ -28,16 +28,16 @@ final class ClearHistoryUITests: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 5), .completed)
         clear.tap()
 
-        let cancel = app.buttons["Cancel"]
+        let alert = app.alerts.firstMatch
+        XCTAssertTrue(alert.waitForExistence(timeout: 5))
+        let cancel = alert.buttons["Cancel"]
         XCTAssertTrue(cancel.waitForExistence(timeout: 5))
         cancel.tap()
         XCTAssertTrue(prompt.exists)
         XCTAssertTrue(reply.exists)
 
         clear.tap()
-        let confirm = app.buttons.matching(NSPredicate(
-            format: "label == %@ AND identifier != %@", "Clear conversation", "workspace.clearConversation"
-        )).firstMatch
+        let confirm = alert.buttons["Clear conversation"]
         XCTAssertTrue(confirm.waitForExistence(timeout: 5))
         confirm.tap()
 
