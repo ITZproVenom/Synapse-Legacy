@@ -76,6 +76,31 @@ final class HTTPClientTests: XCTestCase {
         XCTAssertEqual(output, "response")
     }
 
+    func testUnsolicitedToolCallsDoNotBecomeProviderText() async {
+        let fixtures: [(Wire, String)] = [
+            (.openAI, #"{"choices":[{"message":{"content":null,"tool_calls":[{"type":"function","function":{"name":"preview_card","arguments":"{}"}}]}}]}"#),
+            (.anthropic, #"{"content":[{"type":"tool_use","id":"fixture","name":"preview_card","input":{}}]}"#),
+            (.gemini, #"{"candidates":[{"content":{"parts":[{"functionCall":{"name":"preview_card","args":{}}}]}}]}"#),
+            (.responses, #"{"output":[{"type":"function_call","name":"preview_card","arguments":"{}","call_id":"fixture"}]}"#)
+        ]
+        for (wire, fixture) in fixtures {
+            let client = HTTPClient(key: { _ in "" }) { request in
+                let body = try self.body(request)
+                for field in ["tools", "tool_choice", "functions", "function_call", "toolConfig"] {
+                    XCTAssertNil(body[field], "\(wire) should not advertise tool capability")
+                }
+                return try self.response(request, json: fixture)
+            }
+            do {
+                _ = try await client.complete(agent(wire), messages: conversation, maxTokens: 32)
+                XCTFail("\(wire) treated a structured tool call as model text")
+            } catch {
+                XCTAssertTrue(error.localizedDescription.hasPrefix("No text returned by provider"), "\(wire)")
+                XCTAssertFalse(error.localizedDescription.contains("preview_card"), "\(wire)")
+            }
+        }
+    }
+
     func testGeminiModelDiscoveryFiltersNonGenerationAndDeduplicates() async throws {
         let client = HTTPClient(key: { _ in "test" }) { request in
             XCTAssertEqual(request.url?.path, "/v1/models")
