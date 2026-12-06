@@ -149,6 +149,12 @@ final class CouncilExchangeUITests: XCTestCase {
         XCTAssertTrue(app.buttons["2 selected"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["Start a task"].exists)
         XCTAssertFalse(app.buttons["Choose models"].exists)
+        let plannedLead = app.descendants(matching: .any).matching(identifier: "workspace.teamMember.0").firstMatch
+        let plannedSpecialist = app.descendants(matching: .any).matching(identifier: "workspace.teamMember.1").firstMatch
+        XCTAssertTrue(plannedLead.waitForExistence(timeout: 5))
+        XCTAssertTrue(plannedLead.label.contains("Fixture OpenAI"))
+        XCTAssertTrue(plannedSpecialist.waitForExistence(timeout: 5))
+        XCTAssertTrue(plannedSpecialist.label.contains("Fixture Anthropic"))
         if captureAppearance { capture("Workspace ready for a task", in: app) }
         let composer = app.descendants(matching: .any).matching(identifier: "workspace.composer").firstMatch
         XCTAssertTrue(composer.waitForExistence(timeout: 5))
