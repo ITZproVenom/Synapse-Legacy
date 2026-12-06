@@ -68,9 +68,22 @@ enum Secrets {
     @Published var includeHistory = false
     private var task: Task<Void, Never>?
     private var ready = false
+    private let client: any ModelClient
+    private let preferences: UserDefaults?
 
     init() {
+        #if DEBUG && targetEnvironment(simulator)
+        if let fixture = CouncilUIFixture.fromLaunchArguments {
+            client = fixture
+            preferences = nil
+            agents = CouncilUIFixture.agents
+            selected = agents.map(\.id)
+            return
+        }
+        #endif
+        client = HTTPClient(key: { try Secrets.load($0) })
         let d = UserDefaults.standard
+        preferences = d
         agents = (try? JSONDecoder().decode([Agent].self, from: d.data(forKey: "agents") ?? Data())) ?? []
         selected = (try? JSONDecoder().decode([UUID].self, from: d.data(forKey: "selected") ?? Data())) ?? []
         let current = Set(agents.map(\.id))
@@ -84,6 +97,8 @@ enum Secrets {
         ready = true
     }
 
+    var providerSetupAvailable: Bool { preferences != nil }
+
     var team: [Agent] {
         selected.compactMap { id in agents.first { $0.id == id } }
     }
@@ -91,8 +106,7 @@ enum Secrets {
     var unselected: [Agent] { agents.filter { !selected.contains($0.id) } }
 
     private func persist() {
-        guard ready else { return }
-        let d = UserDefaults.standard
+        guard ready, let d = preferences else { return }
         d.set(try? JSONEncoder().encode(agents), forKey: "agents")
         d.set(try? JSONEncoder().encode(selected), forKey: "selected")
         d.set(try? JSONEncoder().encode(messages), forKey: "messages")
@@ -118,7 +132,7 @@ enum Secrets {
 
     func save(_ agent: Agent, replacement: String?) throws {
         guard !running else { return }
-        if let replacement { try Secrets.save(replacement, agent.id) }
+        if let replacement, preferences != nil { try Secrets.save(replacement, agent.id) }
         if let index = agents.firstIndex(where: { $0.id == agent.id }) {
             agents[index] = agent
         } else {
@@ -129,7 +143,7 @@ enum Secrets {
 
     func remove(_ agent: Agent) throws {
         guard !running else { return }
-        try Secrets.remove(agent.id)
+        if preferences != nil { try Secrets.remove(agent.id) }
         deselect(agent)
         agents.removeAll { $0.id == agent.id }
     }
@@ -154,7 +168,7 @@ enum Secrets {
         stopping = false
         endedEarly = false
         error = nil
-        let engine = Collective(client: HTTPClient(key: { try Secrets.load($0) }))
+        let engine = Collective(client: client)
         let mode = self.mode, rounds = self.rounds, tokens = self.maxTokens
 
         task = Task {
@@ -292,6 +306,7 @@ struct ChatView: View {
                             }.font(.footnote).foregroundStyle(.secondary)
                         } else if w.endedEarly {
                             Label("Stopped. Completed replies are still in activity.", systemImage: "pause.circle")
+                                .accessibilityIdentifier("workspace.stopped")
                                 .font(.footnote).foregroundStyle(.secondary)
                         }
                         if let error = w.error {
@@ -340,6 +355,7 @@ struct ChatView: View {
             Label(isMine ? "You" : "Synapse", systemImage: isMine ? "person.circle" : "sparkle")
                 .font(.caption.bold()).foregroundStyle(.secondary)
             Text(m.content).textSelection(.enabled)
+                .accessibilityIdentifier(isMine ? "workspace.prompt" : "workspace.answer")
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(isMine ? 12 : 0)
@@ -387,6 +403,7 @@ struct ChatView: View {
                 TextField("Give your collective a task…", text: $prompt, axis: .vertical)
                     .lineLimit(1...5)
                     .focused($composing)
+                    .accessibilityIdentifier("workspace.composer")
                     .padding(12)
                     .frame(minHeight: 44)
                     .background(Color(uiColor: .secondarySystemBackground),
@@ -444,6 +461,7 @@ struct ChatView: View {
         }
         .buttonBorderShape(.circle)
         .accessibilityLabel(w.running ? "Stop current run" : "Send task")
+        .accessibilityIdentifier(w.running ? "workspace.stop" : "workspace.send")
         .disabled(w.stopping || (!w.running && (w.team.isEmpty ||
                   prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)))
 
@@ -601,6 +619,7 @@ struct ConnectionsView: View {
                 }
                 .font(.footnote).foregroundStyle(.secondary)
             }
+            .disabled(!w.providerSetupAvailable)
             .navigationTitle("Providers")
             .scrollContentBackground(.hidden).background(canvas)
             .sheet(item: $editor) { item in AddProvider(existing: item.existing, initialPreset: item.preset) }
