@@ -16,7 +16,7 @@ struct TerminalSetupView: View {
                 Text("Check the format of a host and its independently verified key fingerprint. Synapse won’t connect, request credentials, or run commands.")
             }
             Section("Host") {
-                TextField("Hostname or IPv4 address", text: $host)
+                TextField("Hostname or IP address", text: $host)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .keyboardType(.URL)
@@ -53,7 +53,7 @@ struct TerminalSetupView: View {
                             Text("Format looks valid")
                                 .font(.headline)
                                 .accessibilityIdentifier("terminal.valid")
-                            Text("\(endpoint.host):\(endpoint.port) · SHA-256 fingerprint")
+                            Text("\(endpoint.displayAddress) · SHA-256 fingerprint")
                                 .font(.subheadline)
                             Text("Nothing was saved. The server’s identity was not checked.")
                                 .font(.footnote)
@@ -105,7 +105,7 @@ struct TerminalSetupView: View {
     private func message(for issue: TerminalHostPinError) -> String {
         switch issue {
         case .invalidEndpoint:
-            return "Enter a valid hostname or IPv4 address and a port from 1 to 65535."
+            return "Enter a hostname, IPv4 address, or IPv6 address without a zone or brackets, and a port from 1 to 65535."
         case .invalidFingerprint:
             return "Enter a valid OpenSSH SHA256 fingerprint, without padding."
         default:

@@ -1,11 +1,16 @@
 import Foundation
+#if canImport(Darwin)
+import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#endif
 #if canImport(CryptoKit)
 import CryptoKit
 #endif
 
 /// A terminal destination, not a source of trust. Supports ASCII DNS names
-/// (including single-label names) and canonical dotted-decimal IPv4 addresses.
-/// Trailing DNS root dots, IPv6, zones, URL syntax, and Unicode are rejected.
+/// (including single-label names), canonical dotted-decimal IPv4, and unscoped IPv6.
+/// Trailing DNS root dots, IPv6 zones, URL syntax, and Unicode are rejected.
 public struct TerminalHostEndpoint: Equatable, Sendable {
     public let host: String
     public let port: UInt16
@@ -13,6 +18,11 @@ public struct TerminalHostEndpoint: Equatable, Sendable {
     public init(host: String, port: Int) throws {
         guard let port = UInt16(exactly: port), port != 0, (1...253).contains(host.utf8.count)
         else { throw TerminalHostPinError.invalidEndpoint }
+        if host.contains(":") {
+            self.host = try Self.normalizedIPv6(host)
+            self.port = port
+            return
+        }
         let labels = host.utf8.split(separator: 46, omittingEmptySubsequences: false)
         func digit(_ byte: UInt8) -> Bool { (48...57).contains(byte) }
         func alpha(_ byte: UInt8) -> Bool { (65...90).contains(byte) || (97...122).contains(byte) }
@@ -41,6 +51,35 @@ public struct TerminalHostEndpoint: Equatable, Sendable {
         }
         self.host = host.lowercased()
         self.port = port
+    }
+
+    public var displayAddress: String {
+        host.contains(":") ? "[\(host)]:\(port)" : "\(host):\(port)"
+    }
+
+    private static func normalizedIPv6(_ input: String) throws -> String {
+        #if canImport(Darwin) || canImport(Glibc)
+        // Reject URI syntax, interface zones, embedded IPv4 and embedded NULs before libc.
+        guard input.utf8.allSatisfy({
+            $0 == 58 || (48...57).contains($0) || (65...70).contains($0) || (97...102).contains($0)
+        }) else { throw TerminalHostPinError.invalidEndpoint }
+        var address = in6_addr()
+        guard input.withCString({ inet_pton(AF_INET6, $0, &address) }) == 1
+        else { throw TerminalHostPinError.invalidEndpoint }
+        let rejected = withUnsafeBytes(of: &address) { bytes in
+            let mapped = bytes.prefix(10).allSatisfy { $0 == 0 } && bytes[10] == 255 && bytes[11] == 255
+            let linkLocal = bytes[0] == 254 && (bytes[1] & 192) == 128
+            return mapped || linkLocal || bytes[0] == 255 || bytes.allSatisfy { $0 == 0 }
+        }
+        guard !rejected else { throw TerminalHostPinError.invalidEndpoint }
+        var buffer = [CChar](repeating: 0, count: Int(INET6_ADDRSTRLEN))
+        let capacity = socklen_t(buffer.count)
+        guard inet_ntop(AF_INET6, &address, &buffer, capacity) != nil
+        else { throw TerminalHostPinError.invalidEndpoint }
+        return String(decoding: buffer.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
+        #else
+        throw TerminalHostPinError.invalidEndpoint
+        #endif
     }
 }
 

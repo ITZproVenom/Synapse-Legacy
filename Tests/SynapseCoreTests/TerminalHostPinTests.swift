@@ -23,6 +23,20 @@ final class TerminalHostPinTests: XCTestCase {
         }
     }
 
+    #if canImport(Darwin) || canImport(Glibc)
+    func testIPv6EndpointNormalizesEquivalentAddressesAndKeepsExactPort() throws {
+        let long = try TerminalHostEndpoint(host: "FD12:3456:789A:0000:0000:0000:0000:0002", port: 2222)
+        let short = try TerminalHostEndpoint(host: "fd12:3456:789a::2", port: 2222)
+        XCTAssertEqual(long, short)
+        XCTAssertEqual(long.displayAddress, "[fd12:3456:789a::2]:2222")
+        XCTAssertNotEqual(short, try TerminalHostEndpoint(host: "fd12:3456:789a::2", port: 22))
+        for invalid in ["[fd12::2]", "fe80::1%en0", "fe80::1", "ff02::1", "::", "::ffff:c000:201",
+                        "::ffff:192.0.2.1", "fd12::2\0suffix", "fd12::abcd::2"] {
+            XCTAssertThrowsError(try TerminalHostEndpoint(host: invalid, port: 22))
+        }
+    }
+    #endif
+
     func testOnlyCanonicalUnpaddedSHA256FingerprintsAreAccepted() throws {
         let endpoint = try TerminalHostEndpoint(host: "dev.example", port: 22)
         XCTAssertNoThrow(try TerminalHostPin(endpoint: endpoint, fingerprint: zeroFingerprint))
