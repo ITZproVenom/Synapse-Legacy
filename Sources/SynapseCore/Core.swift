@@ -417,13 +417,15 @@ public struct Collective: Sendable {
         let workers = Array(agents.dropFirst())
         let pairedCouncil = mode == .council && workers.count == 1
         let multiSpecialistCouncil = mode == .council && workers.count > 1
-        let specialistSlots: [UUID: String] = mode == .council
+        let usesAssignedSlots = mode == .council || mode == .autonomous
+        let separatesOwnReports = multiSpecialistCouncil || mode == .autonomous
+        let specialistSlots: [UUID: String] = usesAssignedSlots
             ? Dictionary(uniqueKeysWithValues: workers.enumerated().map { index, worker in
                 (worker.id, "specialist-\(index + 1)")
             })
             : [:]
         let normalizedNames = agents.map { $0.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
-        let needsTimelineSeats = multiSpecialistCouncil && Set(normalizedNames).count < agents.count
+        let needsTimelineSeats = separatesOwnReports && Set(normalizedNames).count < agents.count
         let timelineNames: [String: String] = needsTimelineSeats
             ? Dictionary(uniqueKeysWithValues: agents.enumerated().map { index, agent in
                 let slot = index == 0 ? "lead" : "specialist-\(index)"
@@ -461,7 +463,7 @@ public struct Collective: Sendable {
             let briefing = Briefing(task: task, history: prior, specialists: roster,
                                     assignedRole: Self.clip(agent.role, bytes: 300),
                                     assignedSlot: agent.id == lead.id
-                                        ? ((pairedCouncil || multiSpecialistCouncil) ? "lead" : nil)
+                                        ? (usesAssignedSlots && !workers.isEmpty ? "lead" : nil)
                                         : specialistSlots[agent.id],
                                     plan: plan, ownReports: own, peerReports: peers)
             let user = try Self.encodeJSON(briefing)
@@ -580,7 +582,11 @@ public struct Collective: Sendable {
         if mode == .autonomous {
             do {
                 let result = try await ask(lead, phase: "Plan",
-                    instructions: "Decompose the user's task into complementary assignments for the listed specialists.")
+                    instructions: """
+                        Decompose the task into complementary assignments for the listed specialists.
+                        Write one assignment per exact slot identifier, not per display name.
+                        Do not change the user’s objective or request external actions.
+                        """)
                 plan = Self.clip(result, bytes: 3_000)
             } catch is CancellationError {
                 throw CancellationError()
@@ -605,14 +611,16 @@ public struct Collective: Sendable {
                         let name = Self.clip(agent.name, bytes: 120)
                         let role = Self.clip(agent.role, bytes: 300)
                         let slot = specialistSlots[agent.id]
-                        let own = multiSpecialistCouncil && pass > 0
+                        let own = separatesOwnReports && pass > 0
                             ? evidence.filter { $0.slot == slot }
                             : nil
                         let peers = own == nil ? evidence : evidence.filter { $0.slot != slot }
                         do {
                             let text = try await ask(agent, phase: phase, instructions: pass == 0
-                                ? "Solve your portion according to your role. Return concrete findings."
-                                : (multiSpecialistCouncil
+                                ? (mode == .autonomous
+                                    ? "Use the plan’s assignment for your assignedSlot if it advances the original task. If none is usable, work from the task and your role. Return concrete findings."
+                                    : "Solve your portion according to your role. Return concrete findings.")
+                                : (separatesOwnReports
                                     ? "Check the other reports against the original task. Use ownReports only as your prior work, not as independent evidence. Correct errors and improve your own recommendation."
                                     : "Check the other reports against the original task. Correct errors and improve your own recommendation."),
                                 plan: currentPlan, peers: peers, own: own)
