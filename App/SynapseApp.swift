@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import Security
 import SynapseCore
 
@@ -58,7 +59,8 @@ enum Secrets {
     @Published private(set) var selected: [UUID] = [] { didSet { persist() } }
     @Published var mode: Mode = .council { didSet { persist() } }
     @Published private(set) var events: [Event] = []
-    @Published private(set) var messages: [Message] = [] { didSet { persist() } }
+    @Published private(set) var messages: [Message] = []
+    @Published private(set) var historyWarning: String?
     @Published private(set) var running = false
     @Published private(set) var stopping = false
     @Published private(set) var endedEarly = false
@@ -70,6 +72,10 @@ enum Secrets {
     private var ready = false
     private let client: any ModelClient
     private let preferences: UserDefaults?
+    private var historyVault: ConversationVault?
+    private var hasUnsavedReply = false
+
+    private enum HistoryStorageError: Error { case deviceLocked, unreadableHistory }
 
     init() {
         #if DEBUG && targetEnvironment(simulator)
@@ -89,12 +95,12 @@ enum Secrets {
         let current = Set(agents.map(\.id))
         var seen = Set<UUID>()
         selected = Array(selected.filter { current.contains($0) && seen.insert($0).inserted }.prefix(6))
-        messages = (try? JSONDecoder().decode([Message].self, from: d.data(forKey: "messages") ?? Data())) ?? []
         mode = d.string(forKey: "collective.mode").flatMap(Mode.init(rawValue:)) ?? .council
         rounds = min(3, max(1, d.object(forKey: "collective.rounds") as? Int ?? 1))
         maxTokens = min(8192, max(512, d.object(forKey: "collective.maxTokens") as? Int ?? 2048))
         // History sharing is a privacy choice for this session only.
         ready = true
+        retryHistoryStorage()
     }
 
     var providerSetupAvailable: Bool { preferences != nil }
@@ -109,10 +115,63 @@ enum Secrets {
         guard ready, let d = preferences else { return }
         d.set(try? JSONEncoder().encode(agents), forKey: "agents")
         d.set(try? JSONEncoder().encode(selected), forKey: "selected")
-        d.set(try? JSONEncoder().encode(messages), forKey: "messages")
         d.set(mode.rawValue, forKey: "collective.mode")
         d.set(rounds, forKey: "collective.rounds")
         d.set(maxTokens, forKey: "collective.maxTokens")
+    }
+
+    var historyCanAcceptChanges: Bool { historyWarning == nil }
+
+    func retryHistoryStorage() {
+        // The Debug simulator fixture neither touches real defaults nor opens a vault.
+        guard let preferences else { return }
+        do {
+            guard UIApplication.shared.isProtectedDataAvailable else { throw HistoryStorageError.deviceLocked }
+            if let historyVault {
+                // A failed prompt/clear never changes `messages`; a failed reply
+                // stays in it until this rewrite succeeds. No plaintext fallback.
+                try historyVault.save(JSONEncoder().encode(messages))
+                hasUnsavedReply = false
+            } else {
+                let vault = try ConversationVault.local()
+                let result = try ConversationHistoryMigration.run(
+                    readLegacy: {
+                        guard let value = preferences.object(forKey: "messages") else { return nil }
+                        guard let data = value as? Data else { throw HistoryStorageError.unreadableHistory }
+                        return data
+                    },
+                    removeLegacy: { preferences.removeObject(forKey: "messages") },
+                    loadEncrypted: { try vault.load() },
+                    saveEncrypted: { try vault.save($0) },
+                    validate: { _ = try JSONDecoder().decode([Message].self, from: $0) }
+                )
+                if result != .nothingToMigrate {
+                    guard let data = try vault.load() else { throw HistoryStorageError.unreadableHistory }
+                    messages = try JSONDecoder().decode([Message].self, from: data)
+                }
+                historyVault = vault
+            }
+            historyWarning = nil
+        } catch {
+            showHistoryWarning(for: error)
+        }
+    }
+
+    private func writeHistory(_ proposed: [Message]) throws {
+        guard preferences != nil else { return }
+        guard UIApplication.shared.isProtectedDataAvailable else { throw HistoryStorageError.deviceLocked }
+        guard let historyVault else { throw HistoryStorageError.unreadableHistory }
+        try historyVault.save(JSONEncoder().encode(proposed))
+    }
+
+    private func showHistoryWarning(for error: Error) {
+        if hasUnsavedReply {
+            historyWarning = "The latest reply hasn’t been saved. Keep Synapse open, unlock your iPhone, then retry. Copy the reply before closing the app if saving still fails."
+        } else if (error as? ConversationHistoryMigration.MigrationError) == .conflictingHistories {
+            historyWarning = "Synapse found two different copies of your history and kept both. Sending and clearing are paused so neither copy is overwritten."
+        } else {
+            historyWarning = "Synapse can’t open or save your encrypted history. Unlock your iPhone, check available storage, then retry. Sending and clearing are paused."
+        }
     }
 
     func select(_ agent: Agent) {
@@ -149,7 +208,9 @@ enum Secrets {
     }
 
     func clear() {
-        guard !running else { return }
+        guard !running, historyCanAcceptChanges else { return }
+        do { try writeHistory([]) }
+        catch { showHistoryWarning(for: error); return }
         messages = []
         events = []
         error = nil
@@ -158,11 +219,14 @@ enum Secrets {
 
     @discardableResult func send(_ text: String) -> Bool {
         let prompt = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !running, !prompt.isEmpty else { return false }
+        guard !running, historyCanAcceptChanges, !prompt.isEmpty else { return false }
         let team = self.team
         guard !team.isEmpty else { error = "Select a model in Collective first."; return false }
         let prior = includeHistory ? messages : []
-        messages.append(Message("user", prompt))
+        let proposed = messages + [Message("user", prompt)]
+        do { try writeHistory(proposed) }
+        catch { showHistoryWarning(for: error); return false }
+        messages = proposed
         events = []
         running = true
         stopping = false
@@ -181,7 +245,15 @@ enum Secrets {
                     await self?.record(event)
                 }
                 try Task.checkCancellation()
-                messages.append(Message("assistant", answer))
+                let proposed = messages + [Message("assistant", answer)]
+                do { try writeHistory(proposed) }
+                catch {
+                    // Keep the provider's completed answer visible and retry only
+                    // the local write, not the provider request.
+                    hasUnsavedReply = true
+                    showHistoryWarning(for: error)
+                }
+                messages = proposed
             } catch {
                 if Task.isCancelled || error is CancellationError {
                     endedEarly = true
@@ -212,6 +284,9 @@ enum Secrets {
                 .environmentObject(workspace)
                 .preferredColorScheme(.dark)
                 .tint(accent)
+                .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataDidBecomeAvailableNotification)) { _ in
+                    if workspace.historyWarning != nil { workspace.retryHistoryStorage() }
+                }
         }
     }
 }
@@ -337,7 +412,7 @@ struct ChatView: View {
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Clear conversation", systemImage: "square.and.pencil") { confirmClear = true }
-                        .labelStyle(.iconOnly).disabled(w.running || w.messages.isEmpty)
+                        .labelStyle(.iconOnly).disabled(w.running || !w.historyCanAcceptChanges || w.messages.isEmpty)
                 }
             }
             .confirmationDialog("Clear the conversation on this iPhone?", isPresented: $confirmClear,
@@ -387,6 +462,16 @@ struct ChatView: View {
 
     private var composer: some View {
         VStack(alignment: .leading, spacing: 8) {
+            if let warning = w.historyWarning {
+                VStack(alignment: .leading, spacing: 2) {
+                    Label(warning, systemImage: "lock.trianglebadge.exclamationmark")
+                        .font(.footnote).foregroundStyle(.orange)
+                        .accessibilityIdentifier("workspace.historyWarning")
+                    Button("Retry history storage") { w.retryHistoryStorage() }
+                        .font(.subheadline.weight(.semibold)).frame(minHeight: 44)
+                        .accessibilityIdentifier("workspace.historyRetry")
+                }
+            }
             if typeSize.isAccessibilitySize {
                 VStack(alignment: .leading, spacing: 4) { modeMenu; teamButton }
             } else {
@@ -462,7 +547,7 @@ struct ChatView: View {
         .buttonBorderShape(.circle)
         .accessibilityLabel(w.running ? "Stop current run" : "Send task")
         .accessibilityIdentifier(w.running ? "workspace.stop" : "workspace.send")
-        .disabled(w.stopping || (!w.running && (w.team.isEmpty ||
+        .disabled(w.stopping || (!w.running && (!w.historyCanAcceptChanges || w.team.isEmpty ||
                   prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)))
 
         return styledSendButton(button)
