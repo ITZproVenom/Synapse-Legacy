@@ -950,110 +950,143 @@ struct ConnectionsView: View {
     @State private var editor: ProviderSheet?
     @State private var pendingDeletion: Agent?
     @State private var error: String?
+    @State private var searchText = ""
+
+    private var query: String { searchText.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    private var visibleConnections: [Agent] {
+        guard !query.isEmpty else { return w.agents }
+        return w.agents.filter { agent in
+            let provider = Preset.all.first { $0.id == agent.preset }?.name ?? ""
+            return [agent.name, agent.model, provider].contains { $0.localizedStandardContains(query) }
+        }
+    }
+
+    private var visiblePresets: [Preset] {
+        guard !query.isEmpty else { return Preset.availableForInference }
+        return Preset.availableForInference.filter { $0.name.localizedStandardContains(query) }
+    }
 
     var body: some View {
         NavigationStack {
             List {
-                Section {
-                    if w.agents.isEmpty {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Image(systemName: "square.stack.3d.up")
-                                .font(.title2)
-                                .foregroundStyle(accent)
-                                .accessibilityHidden(true)
-                            Text("Connect your first model")
-                                .font(.title2.bold())
-                                .accessibilityAddTraits(.isHeader)
-                            Text("Choose a provider, then use an API key or supported sign-in to add a model to Synapse.")
-                                .font(.subheadline)
-                                .foregroundStyle(.secondary)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                        .padding(.vertical, 8)
-                    }
-                    ForEach(w.agents) { agent in
-                        let supportsInference = Preset.supportsInference(agent.preset)
-                        let providerName = Preset.all.first { $0.id == agent.preset }?.name
-                        Button {
-                            editor = ProviderSheet(existing: agent)
-                        } label: {
-                            HStack(alignment: .firstTextBaseline, spacing: 12) {
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Text(agent.name)
-                                        .font(.headline)
-                                        .foregroundStyle(.primary)
-                                    Text(supportsInference ? agent.model : "Not connected in Synapse")
-                                        .font(.subheadline)
-                                        .foregroundStyle(.secondary)
-                                    if let providerName, providerName != agent.name {
-                                        Text(providerName)
-                                            .font(.caption)
-                                            .foregroundStyle(.secondary)
-                                    }
-                                }
-                                .fixedSize(horizontal: false, vertical: true)
-                                Spacer(minLength: 8)
-                                Image(systemName: "chevron.right")
-                                    .font(.footnote.weight(.semibold))
-                                    .foregroundStyle(.secondary)
+                if !query.isEmpty && visibleConnections.isEmpty && visiblePresets.isEmpty {
+                    ContentUnavailableView("No providers or models found", systemImage: "magnifyingglass",
+                                           description: Text("Try another provider or model name."))
+                        .accessibilityIdentifier("providers.noSearchResults")
+                }
+                if query.isEmpty || !visibleConnections.isEmpty {
+                    Section {
+                        if w.agents.isEmpty {
+                            VStack(alignment: .leading, spacing: 8) {
+                                Image(systemName: "square.stack.3d.up")
+                                    .font(.title2)
+                                    .foregroundStyle(accent)
                                     .accessibilityHidden(true)
+                                Text("Connect your first model")
+                                    .font(.title2.bold())
+                                    .accessibilityAddTraits(.isHeader)
+                                Text("Choose a provider, then use an API key or supported sign-in to add a model to Synapse.")
+                                    .font(.subheadline)
+                                    .foregroundStyle(.secondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            .padding(.vertical, 8)
+                        }
+                        ForEach(visibleConnections) { agent in
+                            let supportsInference = Preset.supportsInference(agent.preset)
+                            let providerName = Preset.all.first { $0.id == agent.preset }?.name
+                            Button {
+                                editor = ProviderSheet(existing: agent)
+                            } label: {
+                                HStack(alignment: .firstTextBaseline, spacing: 12) {
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        Text(agent.name)
+                                            .font(.headline)
+                                            .foregroundStyle(.primary)
+                                        Text(supportsInference ? agent.model : "Not connected in Synapse")
+                                            .font(.subheadline)
+                                            .foregroundStyle(.secondary)
+                                        if let providerName, providerName != agent.name {
+                                            Text(providerName)
+                                                .font(.caption)
+                                                .foregroundStyle(.secondary)
+                                        }
+                                    }
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    Spacer(minLength: 8)
+                                    Image(systemName: "chevron.right")
+                                        .font(.footnote.weight(.semibold))
+                                        .foregroundStyle(.secondary)
+                                        .accessibilityHidden(true)
+                                }
+                                .frame(minHeight: 44)
+                                .contentShape(Rectangle())
+                            }
+                            .accessibilityHint(supportsInference ? "Edit model or replace its credential" : "View connection status")
+                            .disabled(w.running)
+                            .swipeActions(allowsFullSwipe: false) {
+                                Button("Delete", role: .destructive) { pendingDeletion = agent }
+                                    .disabled(w.running)
+                            }
+                        }
+                        if query.isEmpty {
+                            Button("Connect provider", systemImage: "plus.circle.fill") {
+                                editor = ProviderSheet()
                             }
                             .frame(minHeight: 44)
-                            .contentShape(Rectangle())
+                            .accessibilityIdentifier("providers.connect")
+                            .disabled(w.running)
                         }
-                        .accessibilityHint(supportsInference ? "Edit model or replace its credential" : "View connection status")
-                        .disabled(w.running)
-                        .swipeActions(allowsFullSwipe: false) {
-                            Button("Delete", role: .destructive) { pendingDeletion = agent }
-                                .disabled(w.running)
+                    } header: {
+                        Text(visibleConnections.isEmpty ? "Your connections" : "Your connections (\(visibleConnections.count))")
+                    }
+                }
+                if query.isEmpty {
+                    Section("Developer tools") {
+                        NavigationLink(destination: TerminalSetupView()) {
+                            Label("SSH setup preview", systemImage: "terminal")
                         }
+                        .accessibilityIdentifier("terminal.setup")
                     }
-                    Button("Connect provider", systemImage: "plus.circle.fill") {
-                        editor = ProviderSheet()
-                    }
-                    .frame(minHeight: 44)
-                    .accessibilityIdentifier("providers.connect")
-                    .disabled(w.running)
-                } header: {
-                    Text(w.agents.isEmpty ? "Your connections" : "Your connections (\(w.agents.count))")
                 }
-                Section("Developer tools") {
-                    NavigationLink(destination: TerminalSetupView()) {
-                        Label("SSH setup preview", systemImage: "terminal")
-                    }
-                    .accessibilityIdentifier("terminal.setup")
-                }
-                Section("Provider catalog") {
-                    ForEach(Preset.availableForInference) { preset in
-                        Button { editor = ProviderSheet(preset: preset) } label: {
-                            HStack {
-                                Image(systemName: "cpu")
-                                    .foregroundStyle(accent).accessibilityHidden(true)
-                                Text(preset.name).foregroundStyle(.primary)
-                                Spacer()
-                                Text(preset.id == "copilot" ? "Bridge" : "API")
-                                    .font(.caption).foregroundStyle(.secondary)
+                if query.isEmpty || !visiblePresets.isEmpty {
+                    Section("Provider catalog") {
+                        ForEach(visiblePresets) { preset in
+                            Button { editor = ProviderSheet(preset: preset) } label: {
+                                HStack {
+                                    Image(systemName: "cpu")
+                                        .foregroundStyle(accent).accessibilityHidden(true)
+                                    Text(preset.name).foregroundStyle(.primary)
+                                    Spacer()
+                                    Text(preset.id == "copilot" ? "Bridge" : "API")
+                                        .font(.caption).foregroundStyle(.secondary)
+                                }
                             }
+                            .accessibilityIdentifier("preset.\(preset.id)")
+                            .disabled(w.running)
                         }
-                        .accessibilityIdentifier("preset.\(preset.id)")
-                        .disabled(w.running)
                     }
                 }
-                Section("Google Antigravity") {
-                    Text("Opens separately in your browser. Antigravity isn’t connected to Synapse teams.")
-                        .font(.footnote).foregroundStyle(.secondary)
-                    Link("Open official Antigravity", destination: URL(string: "https://antigravity.google.com")!)
-                    Link("Official runtime setup", destination: URL(string: "https://antigravity.google/docs/install/")!)
+                if query.isEmpty {
+                    Section("Google Antigravity") {
+                        Text("Opens separately in your browser. Antigravity isn’t connected to Synapse teams.")
+                            .font(.footnote).foregroundStyle(.secondary)
+                        Link("Open official Antigravity", destination: URL(string: "https://antigravity.google.com")!)
+                        Link("Official runtime setup", destination: URL(string: "https://antigravity.google/docs/install/")!)
+                    }
+                    Section {
+                        Label("Provider keys and tokens are saved on this iPhone.", systemImage: "lock.shield")
+                        Text("Synapse saves API keys and authorized tokens in the device Keychain, not website passwords. For website sign-in, use Apple Passwords in your own browser. Models do not get access to those passwords.")
+                        Text("Apple Passwords may sync if you enable iCloud Passwords & Keychain.")
+                    }
+                    .font(.footnote).foregroundStyle(.secondary)
                 }
-                Section {
-                    Label("Provider keys and tokens are saved on this iPhone.", systemImage: "lock.shield")
-                    Text("Synapse saves API keys and authorized tokens in the device Keychain, not website passwords. For website sign-in, use Apple Passwords in your own browser. Models do not get access to those passwords.")
-                    Text("Apple Passwords may sync if you enable iCloud Passwords & Keychain.")
-                }
-                .font(.footnote).foregroundStyle(.secondary)
             }
             .disabled(!w.providerSetupAvailable)
             .navigationTitle("Providers")
+            .searchable(text: $searchText, placement: .navigationBarDrawer(displayMode: .always),
+                        prompt: Text("Search providers and models"))
             .sheet(item: $editor) { item in AddProvider(existing: item.existing, initialPreset: item.preset) }
             .confirmationDialog("Delete this connection and its saved credential?", isPresented: Binding(
                 get: { pendingDeletion != nil },
