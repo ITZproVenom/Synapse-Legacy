@@ -42,11 +42,31 @@ jobs:
           printf 'DERIVED_DATA=%s/synapse-derived\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
           printf 'OUTPUT_DIR=%s/synapse-artifacts\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
 
-      - name: Show compiler and SDK versions
+      - name: Select Xcode 26 and verify iOS SDKs
         run: |
+          unset DEVELOPER_DIR
+          for app in /Applications/Xcode_26.2.app /Applications/Xcode_26.3.app; do
+            if [ -x "$app/Contents/Developer/usr/bin/xcodebuild" ]; then
+              export DEVELOPER_DIR="$app/Contents/Developer"
+              break
+            fi
+          done
+          if [ -z "${DEVELOPER_DIR:-}" ]; then
+            echo "::error::Neither Xcode 26.2 nor 26.3 is installed on this macos-15 runner."
+            exit 1
+          fi
+          printf 'DEVELOPER_DIR=%s\n' "$DEVELOPER_DIR" >> "$GITHUB_ENV"
           xcodebuild -version
           swift --version
-          xcodebuild -showsdks
+          for sdk in iphoneos iphonesimulator; do
+            version="$(xcrun --sdk "$sdk" --show-sdk-version)"
+            major="${version%%.*}"
+            printf '%s SDK: %s\n' "$sdk" "$version"
+            if ! [[ "$major" =~ ^[0-9]+$ && "$major" -ge 26 ]]; then
+              echo "::error::$sdk SDK 26 or newer is required."
+              exit 1
+            fi
+          done
 
       - name: Test the core Swift package
         run: swift test
@@ -75,14 +95,18 @@ jobs:
               reverse=True,
           )
           for name in runtimes:
+              if int(name[len(prefix):].split("-")[0]) < 26:
+                  continue
               phones = [
                   device for device in devices[name]
                   if device.get("isAvailable", False) and device["name"].startswith("iPhone")
               ]
               if phones:
-                  print(phones[0]["udid"])
+                  phone = phones[0]
+                  print("Selected {} on {}: {}".format(phone["name"], name, phone["udid"]), file=sys.stderr)
+                  print(phone["udid"])
                   sys.exit(0)
-          sys.exit("No available iPhone simulator found on this runner.")
+          sys.exit("No available iOS 26+ iPhone simulator found on this runner.")
           '
           )"
           xcodebuild -project Synapse.xcodeproj -scheme Synapse \
