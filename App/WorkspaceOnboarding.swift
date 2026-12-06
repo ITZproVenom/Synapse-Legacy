@@ -10,6 +10,7 @@ struct WorkspaceOnboarding: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 22) {
+            if !hasModels { introduction }
             hero
             guide
             Label("You choose where your prompts go.", systemImage: "lock")
@@ -22,21 +23,34 @@ struct WorkspaceOnboarding: View {
         .padding(.vertical, 8)
     }
 
+    private var introduction: some View {
+        VStack(spacing: 10) {
+            SynapseOpeningMark()
+
+            Text("Many minds. One direction.")
+                .font(.largeTitle.bold())
+                .multilineTextAlignment(.center)
+                .accessibilityAddTraits(.isHeader)
+                .accessibilityIdentifier("workspace.onboarding.intro")
+            Text("Start with one AI model, or give several models one task and let them compare their work.")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, 8)
+    }
+
     private var hero: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Label("SYNAPSE WORKSPACE", systemImage: "point.3.connected.trianglepath.dotted")
-                .font(.caption.weight(.semibold))
-                .tracking(1.2)
-                .foregroundStyle(Color.accentColor)
-                .accessibilityHidden(true)
-
             VStack(alignment: .leading, spacing: 8) {
-                Text(hasModels ? "Choose your models" : "Start with a model")
-                    .font(.largeTitle.weight(.bold))
+                Text(hasModels ? "Choose your models" : "Make it yours")
+                    .font(.title2.weight(.bold))
                     .accessibilityAddTraits(.isHeader)
                 Text(hasModels
                      ? "Pick one model for a quick answer or assemble a team to work through a task together."
-                     : "Use your own API key or a supported sign-in. Start with one model, then bring in more when a task needs them.")
+                     : "Connect with your own API key or a supported sign-in. You can try Council without either.")
                     .font(.body)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -94,16 +108,16 @@ struct WorkspaceOnboarding: View {
 
     private var guide: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Three places to start")
+            Text("How it works")
                 .font(.headline)
                 .accessibilityAddTraits(.isHeader)
 
             VStack(alignment: .leading, spacing: 0) {
-                guideRow("Workspace", detail: "Write a task and see where it will be sent.", icon: "text.bubble")
+                guideRow("1. Connect a model", detail: "Choose a provider you already use.", icon: "square.stack.3d.up")
                 Divider().accessibilityHidden(true)
-                guideRow("Collective", detail: "Choose a lead and let models draft, review, and combine their work.", icon: "person.2")
+                guideRow("2. Build a team", detail: "Pick a lead and add specialists for tasks that need another perspective.", icon: "person.2")
                 Divider().accessibilityHidden(true)
-                guideRow("Providers", detail: "Connect a model service and manage its credential.", icon: "square.stack.3d.up")
+                guideRow("3. Run a task", detail: "See who receives it and how the team arrives at its answer.", icon: "text.bubble")
             }
             .padding(.horizontal, 14)
             .background(Color(uiColor: .secondarySystemGroupedBackground),
