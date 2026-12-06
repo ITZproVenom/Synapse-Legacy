@@ -595,8 +595,31 @@ struct ChatView: View {
     private func message(_ m: Message) -> some View {
         let isMine = m.role == "user"
         return VStack(alignment: .leading, spacing: 8) {
-            Label(isMine ? "You" : "Synapse", systemImage: isMine ? "person.circle" : "sparkle")
-                .font(.caption.bold()).foregroundStyle(.secondary)
+            HStack {
+                Label(isMine ? "You" : "Synapse", systemImage: isMine ? "person.circle" : "sparkle")
+                    .font(.caption.bold())
+                    .foregroundStyle(.secondary)
+                if !isMine {
+                    Spacer(minLength: 8)
+                    Button {
+                        UIPasteboard.general.setItems(
+                            [["public.utf8-plain-text": m.content]],
+                            options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(300)]
+                        )
+                        UINotificationFeedbackGenerator().notificationOccurred(.success)
+                        UIAccessibility.post(notification: .announcement, argument: "Answer copied")
+                    } label: {
+                        Image(systemName: "document.on.document")
+                            .frame(minWidth: 44, minHeight: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.secondary)
+                    .accessibilityLabel("Copy answer")
+                    .accessibilityIdentifier("workspace.copyAnswer")
+                    .accessibilityHint("Copies this answer to this device’s clipboard for five minutes")
+                }
+            }
             Text(m.content).textSelection(.enabled)
                 .accessibilityIdentifier(isMine ? "workspace.prompt" : "workspace.answer")
         }
