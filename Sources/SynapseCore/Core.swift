@@ -1,4 +1,5 @@
 import Foundation
+import CoreFoundation
 #if canImport(FoundationNetworking)
 import FoundationNetworking
 #endif
@@ -215,7 +216,11 @@ public struct HTTPClient: ModelClient {
         guard let answer else {
             throw CoreError("No text returned by provider (model may be incompatible, blocked, or out of output tokens).")
         }
-        guard let secret = Self.credential(in: req) else { return answer }
+        return try Self.redactCredential(in: answer, secret: Self.credential(in: req))
+    }
+
+    private static func redactCredential(in answer: String, secret: String?) throws -> String {
+        guard let secret else { return answer }
         // Do not introduce a matching credential through the replacement text.
         let marker = "[credential redacted]"
         let replacement = marker.range(of: secret, options: .literal) == nil ? marker : "█"
@@ -226,6 +231,143 @@ public struct HTTPClient: ModelClient {
         return output
     }
 }
+
+public extension HTTPClient {
+    /// Opt-in for one official Anthropic conversation. It may spend one extra
+    /// request on a single built-in integer calculation; the ordinary client
+    /// and Council do not advertise tools.
+    func completeWithAnthropicCalculator(_ agent: Agent, messages: [Message], maxTokens: Int) async throws -> String {
+        try Task.checkCancellation()
+        guard agent.preset == "anthropic", agent.wire == .anthropic, !agent.bearer,
+              agent.endpoint == "https://api.anthropic.com/v1" else {
+            throw CoreError("The calculator is only available with the official Anthropic connection.")
+        }
+        let calculator = LocalToolBroker.Tool.integerCalculator.rawValue
+        let operationNames = ["add", "subtract", "multiply", "divide"]
+        let operandSchema: [String: Any] = ["type": "integer", "minimum": -1_000_000_000, "maximum": 1_000_000_000]
+        let schema: [String: Any] = [
+            "type": "object", "additionalProperties": false, "required": ["operation", "left", "right"],
+            "properties": [
+                "operation": ["type": "string", "enum": operationNames],
+                "left": operandSchema, "right": operandSchema
+            ]
+        ]
+        let tool: [String: Any] = [
+            "name": calculator, "input_schema": schema,
+            "description": "Calculate two bounded integers. Division truncates toward zero. Use only for arithmetic."
+        ]
+        let history: [[String: Any]] = messages.filter { $0.role != "system" }.map {
+            ["role": $0.role == "assistant" ? "assistant" : "user", "content": $0.content]
+        }
+        var body: [String: Any] = [
+            "model": agent.model, "max_tokens": min(max(maxTokens, 1), 8_192),
+            "system": messages.filter { $0.role == "system" }.map(\.content).joined(separator: "\n"),
+            "messages": history, "tools": [tool],
+            "tool_choice": ["type": "auto", "disable_parallel_tool_use": true]
+        ]
+        var request = try self.request(agent, path: "messages", method: "POST", body: body)
+        let secret = Self.credential(in: request)
+        guard secret != nil else { throw CoreError("Add an Anthropic API key before using the calculator.") }
+        let first = try await fetch(request)
+        guard first["stop_reason"] as? String == "tool_use" else {
+            return try Self.calculatorTextAnswer(first, secret: secret)
+        }
+
+        // Replay only validated protocol fields. Never append raw provider data
+        // or diagnostic errors to the conversation.
+        let invalid = CoreError("Anthropic returned an invalid calculator request.")
+        guard let blocks = first["content"] as? [[String: Any]], (1...8).contains(blocks.count) else { throw invalid }
+        var safeBlocks: [[String: Any]] = []
+        var call: (id: String, args: Data)?
+        var textBytes = 0
+        func doesNotEchoCredential(_ values: [String]) -> Bool {
+            guard let secret else { return true }
+            return !values.contains { $0.range(of: secret, options: .literal) != nil }
+        }
+        for block in blocks {
+            switch block["type"] as? String {
+            case "text":
+                let plainKeys: Set<String> = ["type", "text"]
+                let allKeys = Set(block.keys)
+                let simpleText = allKeys == plainKeys || (allKeys == plainKeys.union(["citations"]) &&
+                    (block["citations"] is NSNull || (block["citations"] as? [Any])?.isEmpty == true))
+                guard simpleText, let text = block["text"] as? String,
+                      doesNotEchoCredential([text]) else { throw invalid }
+                textBytes += text.utf8.count
+                guard textBytes <= 16_384 else { throw invalid }
+                safeBlocks.append(["type": "text", "text": text])
+            case "tool_use":
+                let toolKeys: Set<String> = ["type", "id", "name", "input"]
+                let allKeys = Set(block.keys)
+                let validCaller = allKeys == toolKeys || (allKeys == toolKeys.union(["caller"]) &&
+                    (block["caller"] as? [String: String]) == ["type": "direct"])
+                guard call == nil, validCaller,
+                      block["name"] as? String == calculator, let id = block["id"] as? String,
+                      (1...128).contains(id.utf8.count),
+                      id.utf8.allSatisfy({
+                          (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) || $0 == 45 || $0 == 95
+                      }),
+                      let input = block["input"] as? [String: Any], Set(input.keys) == ["operation", "left", "right"],
+                      let operation = input["operation"] as? String, operationNames.contains(operation),
+                      let left = Self.calculatorInteger(input["left"]), let right = Self.calculatorInteger(input["right"]),
+                      doesNotEchoCredential([calculator, id, operation, String(left), String(right)])
+                else { throw invalid }
+                let args = try JSONSerialization.data(withJSONObject: [operation, left, right] as [Any])
+                call = (id, args)
+                safeBlocks.append([
+                    "type": "tool_use", "id": id, "name": calculator,
+                    "input": ["operation": operation, "left": left, "right": right] as [String: Any]
+                ])
+            default: throw invalid
+            }
+        }
+        guard let call else { throw invalid }
+        try Task.checkCancellation()
+        let broker = LocalToolBroker(allowedTools: [.integerCalculator], attemptLimit: 1)
+        let value: Int64
+        do {
+            value = try await broker.invoke(calculator, arguments: call.args)
+        } catch {
+            try Task.checkCancellation()
+            throw CoreError("The calculator could not complete this request.")
+        }
+        try Task.checkCancellation()
+        let result = String(value)
+        guard doesNotEchoCredential([result]) else { throw invalid }
+        body["messages"] = history + [
+            ["role": "assistant", "content": safeBlocks],
+            ["role": "user", "content": [["type": "tool_result", "tool_use_id": call.id, "content": result]]]
+        ]
+        body["tool_choice"] = ["type": "none"]
+        // Reuse the exact first request endpoint and headers, without reading a
+        // new credential between the tool request and its result.
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        try Task.checkCancellation()
+        let final = try await fetch(request)
+        return try Self.calculatorTextAnswer(final, secret: secret)
+    }
+
+    private static func calculatorInteger(_ scalar: Any?) -> Int64? {
+        guard let number = scalar as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() else { return nil }
+        let rounded = number.int64Value
+        guard (-1_000_000_000...1_000_000_000).contains(rounded),
+              number.decimalValue == Decimal(rounded) else { return nil }
+        return rounded
+    }
+
+    private static func calculatorTextAnswer(_ response: [String: Any], secret: String?) throws -> String {
+        guard let reason = response["stop_reason"] as? String,
+              ["end_turn", "max_tokens", "stop_sequence"].contains(reason),
+              let blocks = response["content"] as? [[String: Any]], (1...8).contains(blocks.count),
+              blocks.allSatisfy({ $0["type"] as? String == "text" && $0["text"] is String }) else {
+            throw CoreError("Anthropic did not return a supported text answer.")
+        }
+        let answer = blocks.compactMap { $0["text"] as? String }.joined(separator: "\n")
+        guard !answer.isEmpty else { throw CoreError("Anthropic did not return a supported text answer.") }
+        return try Self.redactCredential(in: answer, secret: secret)
+    }
+}
+
 public struct Collective: Sendable {
     public let client: any ModelClient
     public init(client: any ModelClient) { self.client = client }
