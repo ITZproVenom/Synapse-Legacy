@@ -13,6 +13,7 @@ name: iOS CI
       - 'Package.swift'
       - 'Package.resolved'
       - 'project.yml'
+      - 'LICENSE'
       - '.github/workflows/build.yml'
   workflow_dispatch:
 
