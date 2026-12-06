@@ -134,6 +134,11 @@ private struct CalculatorUIFixture: ModelClient {
 
     init() {
         #if DEBUG && targetEnvironment(simulator)
+        if ProcessInfo.processInfo.arguments.contains("-synapse-onboarding-ui-fixture") {
+            client = CalculatorUIFixture()
+            preferences = nil
+            return
+        }
         if ProcessInfo.processInfo.arguments.contains("-synapse-calculator-ui-fixture") {
             client = CalculatorUIFixture()
             preferences = nil
@@ -429,38 +434,6 @@ private extension Mode {
     }
 }
 
-private struct WorkspaceStart: View {
-    let hasModels: Bool
-    let hasTeam: Bool
-    let start: () -> Void
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Image(systemName: hasTeam ? "text.bubble" : "point.3.connected.trianglepath.dotted")
-                .font(.title3)
-                .foregroundStyle(Color.accentColor)
-                .accessibilityHidden(true)
-            Text(hasTeam ? "Start a task" : (hasModels ? "Choose your models" : "Start with a model"))
-                .font(.title2.weight(.semibold))
-                .accessibilityAddTraits(.isHeader)
-            Text(hasTeam ? "Write a prompt below. You can review who receives it before sending."
-                 : (hasModels ? "Select one model or build a team to work together."
-                    : "Connect a provider to use its models in this workspace."))
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-            if !hasTeam {
-                Button(action: start) {
-                    Label(hasModels ? "Choose models" : "Connect a model",
-                          systemImage: hasModels ? "person.2" : "plus")
-                }
-                .buttonStyle(.borderedProminent)
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.vertical, 12)
-    }
-}
-
 struct ChatView: View {
     @EnvironmentObject private var w: Workspace
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
@@ -481,8 +454,21 @@ struct ChatView: View {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 14) {
                         if w.messages.isEmpty {
-                            WorkspaceStart(hasModels: !w.agents.isEmpty, hasTeam: !w.team.isEmpty,
-                                           start: w.agents.isEmpty ? openProviders : openCollective)
+                            if w.team.isEmpty {
+                                WorkspaceOnboarding(hasModels: !w.agents.isEmpty,
+                                                    openSetup: w.agents.isEmpty ? openProviders : openCollective)
+                            } else {
+                                VStack(alignment: .leading, spacing: 6) {
+                                    Text("Start a task")
+                                        .font(.title2.weight(.semibold))
+                                        .accessibilityAddTraits(.isHeader)
+                                    Text("Write below or check who receives your task in Sending details.")
+                                        .font(.subheadline)
+                                        .foregroundStyle(.secondary)
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.vertical, 12)
+                            }
                         }
                         ForEach(w.messages.indices, id: \.self) { index in message(w.messages[index]) }
                         if !w.events.isEmpty { activity }
@@ -518,7 +504,15 @@ struct ChatView: View {
                     if !w.messages.isEmpty { proxy.scrollTo("latest", anchor: .bottom) }
                 }
             }
-            .safeAreaInset(edge: .bottom, spacing: 0) { composer }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if !w.team.isEmpty {
+                    composer
+                } else if !w.messages.isEmpty {
+                    Button("Choose models", systemImage: "person.2", action: openCollective)
+                        .buttonStyle(.borderedProminent)
+                        .padding()
+                }
+            }
             .sheet(isPresented: $showSendDetails) { sendDetails }
             .onChange(of: w.team) { _, _ in calculatorApproval = nil }
             .onChange(of: w.mode) { _, _ in calculatorApproval = nil }
