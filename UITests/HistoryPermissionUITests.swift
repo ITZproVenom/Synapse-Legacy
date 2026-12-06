@@ -13,6 +13,24 @@ final class HistoryPermissionUITests: XCTestCase {
         send("Check history.", expecting: "Fixture no prior history", in: app)
     }
 
+    func testChangingModeRevokesPendingHistoryPermission() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-synapse-calculator-ui-fixture"]
+        app.launch()
+        send("Private history fixture marker.", expecting: "Fixture text-only answer", in: app)
+        checkPermission(in: app, turnOn: true)
+
+        let mode = app.buttons["Mode"]
+        XCTAssertTrue(mode.waitForExistence(timeout: 5))
+        mode.tap()
+        let council = app.buttons["Council"]
+        XCTAssertTrue(council.waitForExistence(timeout: 5))
+        council.tap()
+
+        checkPermission(in: app, turnOn: false)
+    }
+
     private func checkPermission(in app: XCUIApplication, turnOn: Bool) {
         let details = app.buttons["workspace.sendDetails"]
         XCTAssertTrue(details.waitForExistence(timeout: 10))
