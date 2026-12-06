@@ -128,19 +128,8 @@ jobs:
                  [[ "$GITHUB_EVENT_NAME" == "push" || "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]; }; }; then
             # Record the isolated fixture before any other app launch.
             xcrun simctl ui "$SIMULATOR_ID" appearance light
-            preview="$OUTPUT_DIR/Synapse-intro-simulator.mp4"
-            xcrun simctl io "$SIMULATOR_ID" recordVideo --codec=h264 "$preview" &
-            recorder=$!
-            sleep 1
-            launch_status=0
-            xcrun simctl launch "$SIMULATOR_ID" "$BUNDLE_ID" \
-              -synapse-onboarding-ui-fixture --synapse-record-opening || launch_status=$?
-            sleep 6
-            kill -INT "$recorder" 2>/dev/null || true
-            wait "$recorder" || true
-            test "$launch_status" -eq 0
-            test -s "$preview"
-            xcrun simctl terminate "$SIMULATOR_ID" "$BUNDLE_ID" >/dev/null 2>&1 || true
+            python3 scripts/capture_opening.py "$SIMULATOR_ID" "$BUNDLE_ID" \
+              "$OUTPUT_DIR/Synapse-intro-simulator.mp4"
           fi
           LAUNCH="$(xcrun simctl launch "$SIMULATOR_ID" "$BUNDLE_ID")"
           printf '%s\n' "$LAUNCH"
