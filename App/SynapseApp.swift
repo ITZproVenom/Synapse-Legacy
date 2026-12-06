@@ -78,8 +78,22 @@ private struct CalculatorUIFixture: ModelClient {
     static let agent = Agent(preset: "anthropic", name: "Fixture Anthropic",
                              endpoint: "https://api.anthropic.com/v1", wire: .anthropic, model: "fixture")
 
+    private struct HistoryBriefing: Decodable {
+        let task: String
+        let history: [Message]
+    }
+
     func complete(_ agent: Agent, messages: [Message], maxTokens: Int) async throws -> String {
-        "Fixture text-only answer"
+        if let payload = messages.last(where: { $0.role == "user" })?.content,
+           let briefing = try? JSONDecoder().decode(HistoryBriefing.self, from: Data(payload.utf8)),
+           briefing.task == "Check history." {
+            if briefing.history.isEmpty { return "Fixture no prior history" }
+            if briefing.history.contains(where: { $0.role == "user" && $0.content == "Private history fixture marker." }) {
+                return "Fixture prior prompt received"
+            }
+            throw CoreError("Fixture received unexpected prior history.")
+        }
+        return "Fixture text-only answer"
     }
 
     func calculate() async throws -> String {
