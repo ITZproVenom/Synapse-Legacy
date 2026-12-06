@@ -6,8 +6,8 @@ Synapse is a native iOS 17+ workspace for bringing your own AI providers and let
 
 ## Try it
 
-1. Open **Connections**. Choose a provider and save its API key, or use **Connect OpenRouter** for provider-authorized browser sign-in.
-2. Add or select the models in **Team**. The first model leads the team.
+1. Open **Providers**. Choose a provider and save its API key, or use **Sign in with OpenRouter** for provider-authorized browser sign-in.
+2. Add or select the models in **Collective**. The first model leads the team.
 3. Open the workspace and choose **Solo**, **Parallel**, **Council**, or **Autonomous**. The last mode lets a model plan a bounded round of text work, not run commands or take external actions.
 
 Keys stay in the iPhone Keychain. Model prompts, and peer answers when a mode uses them, go to the selected provider endpoints. Check the destinations before sending sensitive material; providers may charge per request. HTTP is limited to supported local addresses and cannot carry keys. Live provider access depends on your account and models.

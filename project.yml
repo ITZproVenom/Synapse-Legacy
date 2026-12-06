@@ -41,10 +41,25 @@ targets:
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         MARKETING_VERSION: '0.1.0'
         CURRENT_PROJECT_VERSION: '1'
+  SynapseUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [UITests]
+    dependencies:
+      - target: Synapse
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.synapse.collective.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: Synapse
 schemes:
   Synapse:
     build:
       targets:
         Synapse: all
+    test:
+      config: Debug
+      targets:
+        - SynapseUITests
     run:
       config: Debug

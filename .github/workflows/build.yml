@@ -9,6 +9,7 @@ name: iOS CI
       - 'App/**'
       - 'Sources/**'
       - 'Tests/**'
+      - 'UITests/**'
       - 'Package.swift'
       - 'Package.resolved'
       - 'project.yml'
@@ -100,6 +101,11 @@ jobs:
           sleep 3
           kill -0 "$PID"
           xcrun simctl io "$SIMULATOR_ID" screenshot "$OUTPUT_DIR/Synapse-simulator.png"
+          xcodebuild -project Synapse.xcodeproj -scheme Synapse \
+            -configuration Debug -sdk iphonesimulator \
+            -destination "platform=iOS Simulator,id=$SIMULATOR_ID" \
+            -parallel-testing-enabled NO \
+            -derivedDataPath "$DERIVED_DATA" test
 
       - name: Build an unsigned iPhone app
         run: |

@@ -56,15 +56,15 @@ enum Secrets {
 @MainActor final class Workspace: ObservableObject {
     @Published private(set) var agents: [Agent] = [] { didSet { persist() } }
     @Published private(set) var selected: [UUID] = [] { didSet { persist() } }
-    @Published var mode: Mode = .council
+    @Published var mode: Mode = .council { didSet { persist() } }
     @Published private(set) var events: [Event] = []
     @Published private(set) var messages: [Message] = [] { didSet { persist() } }
     @Published private(set) var running = false
     @Published private(set) var stopping = false
     @Published private(set) var endedEarly = false
     @Published var error: String?
-    @Published var rounds = 1
-    @Published var maxTokens = 2048
+    @Published var rounds = 1 { didSet { persist() } }
+    @Published var maxTokens = 2048 { didSet { persist() } }
     @Published var includeHistory = false
     private var task: Task<Void, Never>?
     private var ready = false
@@ -77,6 +77,10 @@ enum Secrets {
         var seen = Set<UUID>()
         selected = Array(selected.filter { current.contains($0) && seen.insert($0).inserted }.prefix(6))
         messages = (try? JSONDecoder().decode([Message].self, from: d.data(forKey: "messages") ?? Data())) ?? []
+        mode = d.string(forKey: "collective.mode").flatMap(Mode.init(rawValue:)) ?? .council
+        rounds = min(3, max(1, d.object(forKey: "collective.rounds") as? Int ?? 1))
+        maxTokens = min(8192, max(512, d.object(forKey: "collective.maxTokens") as? Int ?? 2048))
+        // History sharing is a privacy choice for this session only.
         ready = true
     }
 
@@ -92,6 +96,9 @@ enum Secrets {
         d.set(try? JSONEncoder().encode(agents), forKey: "agents")
         d.set(try? JSONEncoder().encode(selected), forKey: "selected")
         d.set(try? JSONEncoder().encode(messages), forKey: "messages")
+        d.set(mode.rawValue, forKey: "collective.mode")
+        d.set(rounds, forKey: "collective.rounds")
+        d.set(maxTokens, forKey: "collective.maxTokens")
     }
 
     func select(_ agent: Agent) {
@@ -430,6 +437,7 @@ struct TeamView: View {
                             modelLabel(agent)
                             Spacer()
                             Button("Remove from team", systemImage: "minus.circle") { w.deselect(agent) }
+                                .accessibilityIdentifier("collective.remove")
                                 .labelStyle(.iconOnly).buttonStyle(.borderless).disabled(w.running)
                         }
                     }
@@ -537,6 +545,7 @@ struct ConnectionsView: View {
                                     .font(.caption).foregroundStyle(.secondary)
                             }
                         }
+                        .accessibilityIdentifier("preset.\(preset.id)")
                         .disabled(w.running)
                     }
                 }
@@ -685,6 +694,7 @@ private struct AddProvider: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save", action: save)
+                        .accessibilityIdentifier("connection.save")
                         .disabled(!connectable || connection.name.isEmpty || connection.model.isEmpty || busy)
                 }
             }
@@ -784,6 +794,7 @@ private struct AddProvider: View {
     private var modelSection: some View {
         Section("Model") {
             TextField("Model ID", text: $model)
+                .accessibilityIdentifier("connection.model")
                 .textInputAutocapitalization(.never).autocorrectionDisabled()
             if !results.isEmpty {
                 let shown = Array(results.prefix(250))
