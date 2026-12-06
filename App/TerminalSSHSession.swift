@@ -108,7 +108,7 @@ final class TerminalSSHSession: @unchecked Sendable {
     func close() { loop.execute { self.finish(nil) } }
 
     private func openShell(size: Size, on parent: Channel) {
-        parent.pipeline.handler(type: NIOSSHHandler.self).flatMap { handler in
+        parent.pipeline.handler(type: NIOSSHHandler.self).flatMap { handler -> EventLoopFuture<Channel> in
             guard !self.ended else { return self.loop.makeFailedFuture(Failure.closed) }
             let promise = self.loop.makePromise(of: Channel.self)
             handler.createChannel(promise, channelType: .session) { channel, type in
