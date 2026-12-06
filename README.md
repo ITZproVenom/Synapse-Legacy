@@ -21,3 +21,8 @@ Saved credentials stay in this iPhone’s Keychain, and saved conversation histo
 ## Development
 
 For proposed contributions, open a pull request. GitHub Actions runs the Swift and iPhone simulator tests. Successful builds on `main` upload an **unsigned** development IPA and simulator screenshots as Actions artifacts, not releases. A passing simulator check is not a real-device or live-provider test. Do not commit credentials, device data, signing assets, or generated build output.
+
+## Credits
+
+- **Bestin Baiju** ([@ITZproVenom](https://github.com/ITZproVenom)): creator and maintainer.
+- **Valeria** (OpenAI assistant): contributed implementation, UI design, testing, and documentation.
