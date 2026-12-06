@@ -27,21 +27,24 @@ final class SynapseJourneyTests: XCTestCase {
         XCTAssertTrue(save.isEnabled, "A local Ollama connection needs no key")
         save.tap()
 
+        // SwiftUI exposes the saved model with its role, and may combine that label with its row.
+        let savedModel = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS %@", "Specialist · synapse-ci-local")).firstMatch
         let collective = tabs.buttons["Collective"]
         XCTAssertTrue(collective.waitForExistence(timeout: 8))
         collective.tap()
-        XCTAssertTrue(app.staticTexts["synapse-ci-local"].waitForExistence(timeout: 8))
+        XCTAssertTrue(savedModel.waitForExistence(timeout: 8))
         XCTAssertTrue(app.staticTexts["LEAD"].exists)
 
         app.terminate()
         app.launch()
         XCTAssertTrue(tabs.buttons["Collective"].waitForExistence(timeout: 10))
         tabs.buttons["Collective"].tap()
-        XCTAssertTrue(app.staticTexts["synapse-ci-local"].waitForExistence(timeout: 8))
+        XCTAssertTrue(savedModel.waitForExistence(timeout: 8))
         XCTAssertTrue(app.staticTexts["LEAD"].exists, "Selected lead should survive relaunch")
         app.buttons["collective.remove"].tap()
         XCTAssertTrue(app.staticTexts["Select specialists below or connect a provider."].waitForExistence(timeout: 8))
-        XCTAssertTrue(app.staticTexts["synapse-ci-local"].exists, "Removing from the team preserves the connection")
+        XCTAssertTrue(savedModel.exists, "Removing from the team preserves the connection")
     }
 
     private func reveal(_ element: XCUIElement, in app: XCUIApplication,
