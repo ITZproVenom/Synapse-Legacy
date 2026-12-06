@@ -86,6 +86,61 @@ final class HTTPClientTests: XCTestCase {
         XCTAssertEqual(models, ["m1"])
     }
 
+    func testCredentialEchoIsRedactedAcrossWires() async throws {
+        let secret = "synthetic-credential-adapter-marker"
+        let echo = "before \(secret) between \(secret) after"
+        let fixtures: [(Wire, String)] = [
+            (.openAI, #"{"choices":[{"message":{"content":"\#(echo)"}}]}"#),
+            (.anthropic, #"{"content":[{"type":"text","text":"\#(echo)"}]}"#),
+            (.gemini, #"{"candidates":[{"content":{"parts":[{"text":"\#(echo)"}]}}]}"#),
+            (.responses, #"{"output":[{"content":[{"type":"output_text","text":"\#(echo)"}]}]}"#)
+        ]
+        for (wire, fixture) in fixtures {
+            let client = HTTPClient(key: { _ in secret }) { request in
+                switch wire {
+                case .openAI, .responses:
+                    XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer \(secret)")
+                case .anthropic:
+                    XCTAssertEqual(request.value(forHTTPHeaderField: "x-api-key"), secret)
+                case .gemini:
+                    XCTAssertEqual(request.value(forHTTPHeaderField: "x-goog-api-key"), secret)
+                }
+                return try self.response(request, json: fixture)
+            }
+            let output = try await client.complete(agent(wire), messages: conversation, maxTokens: 512)
+            XCTAssertEqual(output, "before [credential redacted] between [credential redacted] after")
+        }
+    }
+
+    func testCredentialEchoNeverReachesTheLeadInPeerEvidence() async throws {
+        let secret = "synthetic-credential-peer-marker"
+        let lead = agent(.openAI, model: "lead")
+        let specialist = agent(.anthropic, model: "reviewer")
+        let client = HTTPClient(key: { $0 == specialist.id ? secret : "" }) { request in
+            if request.url?.path == "/v1/messages" {
+                XCTAssertEqual(request.value(forHTTPHeaderField: "x-api-key"), secret)
+                return try self.response(request, json: #"{"content":[{"type":"text","text":"finding \#(secret) retained"}]}"#)
+            }
+            let body = String(decoding: try XCTUnwrap(request.httpBody), as: UTF8.self)
+            XCTAssertFalse(body.contains(secret))
+            XCTAssertTrue(body.contains("finding [credential redacted] retained"))
+            return try self.response(request, json: #"{"choices":[{"message":{"content":"safe synthesis"}}]}"#)
+        }
+        let answer = try await Collective(client: client).run(prompt: "Test handoff", agents: [lead, specialist], mode: .parallel) { event in
+            XCTAssertFalse(event.text.contains(secret))
+        }
+        XCTAssertEqual(answer, "safe synthesis")
+    }
+
+    func testModelDiscoveryDropsCredentialBearingIDs() async throws {
+        let secret = "synthetic-discovery-marker"
+        let client = HTTPClient(key: { _ in secret }) { request in
+            return try self.response(request, json: #"{"data":[{"id":"valid-model"},{"id":"model-\#(secret)"}]}"#)
+        }
+        let models = try await client.models(agent(.openAI))
+        XCTAssertEqual(models, ["valid-model"])
+    }
+
     func testRateLimitDoesNotRevealUpstreamBody() async throws {
         let client = HTTPClient(key: { _ in "test" }) { request in
             try self.response(request, status: 429, json: #"{"error":"sensitive output"}"#)

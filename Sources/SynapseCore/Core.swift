@@ -134,9 +134,21 @@ public struct HTTPClient: ModelClient {
         return json
     }
 
+    // Match only the literal credential carried by this request. This is not
+    // intended to detect transformed secrets or credentials pasted in prompts.
+    private static func credential(in request: URLRequest) -> String? {
+        let authorization = request.value(forHTTPHeaderField: "Authorization")
+        let bearer = authorization.flatMap { $0.hasPrefix("Bearer ") ? String($0.dropFirst(7)) : nil }
+        let value = bearer ?? request.value(forHTTPHeaderField: "x-api-key")
+                           ?? request.value(forHTTPHeaderField: "x-goog-api-key")
+        return value.flatMap { $0.isEmpty ? nil : $0 }
+    }
+
     public func models(_ a: Agent) async throws -> [String] {
         try Task.checkCancellation()
-        let json = try await fetch(request(a,path:"models"))
+        let req = try request(a, path: "models")
+        let json = try await fetch(req)
+        let secret = Self.credential(in: req)
         let rows = (json[a.wire == .gemini ? "models":"data"] as? [[String:Any]]) ?? []
         let ids = rows.compactMap { row -> String? in
             if a.wire == .gemini {
@@ -146,36 +158,59 @@ public struct HTTPClient: ModelClient {
             }
             return row["id"] as? String
         }
-        return Set(ids.filter { !$0.isEmpty }).sorted()
+        // Drop echoed secrets instead of creating altered, unusable model IDs.
+        return Set(ids.filter { id in
+            !id.isEmpty && (secret.map { id.range(of: $0, options: .literal) == nil } ?? true)
+        }).sorted()
     }
 
     public func complete(_ a: Agent,messages:[Message],maxTokens:Int) async throws -> String {
         try Task.checkCancellation()
         let system=messages.filter{$0.role == "system"}.map(\.content).joined(separator:"\n")
-        let chat=messages.filter{$0.role != "system"}; let json:[String:Any]
+        let chat=messages.filter{$0.role != "system"}
+        let req: URLRequest
         switch a.wire {
         case .openAI:
             var body:[String:Any]=["model":a.model,"messages":messages.map{["role":$0.role,"content":$0.content]}]
             body[a.preset == "openai" ? "max_completion_tokens":"max_tokens"]=maxTokens
             if a.preset == "openai" { body["store"] = false }
-            json=try await fetch(request(a,path:"chat/completions",method:"POST",body:body))
-            if let choices=json["choices"] as? [[String:Any]], let message=choices.first?["message"] as? [String:Any],let text=message["content"] as? String,!text.isEmpty{return text}
+            req = try request(a,path:"chat/completions",method:"POST",body:body)
         case .anthropic:
             let body:[String:Any]=["model":a.model,"max_tokens":maxTokens,"system":system,"messages":chat.map{["role":$0.role == "assistant" ? "assistant":"user","content":$0.content]}]
-            json=try await fetch(request(a,path:"messages",method:"POST",body:body))
-            if let blocks=json["content"] as? [[String:Any]] {let text=blocks.filter{$0["type"] as? String == "text"}.compactMap{$0["text"] as? String}.joined(separator:"\n");if !text.isEmpty{return text}}
+            req = try request(a,path:"messages",method:"POST",body:body)
         case .gemini:
             let model = a.model.hasPrefix("models/") ? String(a.model.dropFirst(7)) : a.model
             guard !model.isEmpty, model.utf8.allSatisfy({ (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) || $0 == 45 || $0 == 95 || $0 == 46 }) else {throw CoreError("Invalid Gemini model ID")}
             let body:[String:Any]=["systemInstruction":["parts":[["text":system]]],"contents":chat.map{["role":$0.role == "assistant" ? "model":"user","parts":[["text":$0.content]]]},"generationConfig":["maxOutputTokens":maxTokens]]
-            json=try await fetch(request(a,path:"models/\(model):generateContent",method:"POST",body:body))
-            if let rows=json["candidates"] as? [[String:Any]],let content=rows.first?["content"] as? [String:Any],let parts=content["parts"] as? [[String:Any]] {let text=parts.filter{$0["thought"] as? Bool != true}.compactMap{$0["text"] as? String}.joined(separator:"\n");if !text.isEmpty{return text}}
+            req = try request(a,path:"models/\(model):generateContent",method:"POST",body:body)
         case .responses:
             let body:[String:Any]=["model":a.model,"instructions":system,"input":chat.map{["role":$0.role,"content":$0.content]},"max_output_tokens":maxTokens,"store":false]
-            json=try await fetch(request(a,path:"responses",method:"POST",body:body))
-            if let rows=json["output"] as? [[String:Any]] {let text=rows.flatMap{$0["content"] as? [[String:Any]] ?? []}.filter{$0["type"] as? String == "output_text"}.compactMap{$0["text"] as? String}.joined(separator:"\n");if !text.isEmpty{return text}}
+            req = try request(a,path:"responses",method:"POST",body:body)
         }
-        throw CoreError("No text returned by provider (model may be incompatible, blocked, or out of output tokens).")
+        let json = try await fetch(req)
+        var answer: String?
+        switch a.wire {
+        case .openAI:
+            if let choices=json["choices"] as? [[String:Any]], let message=choices.first?["message"] as? [String:Any],let text=message["content"] as? String,!text.isEmpty{answer = text}
+        case .anthropic:
+            if let blocks=json["content"] as? [[String:Any]] {let text=blocks.filter{$0["type"] as? String == "text"}.compactMap{$0["text"] as? String}.joined(separator:"\n");if !text.isEmpty{answer = text}}
+        case .gemini:
+            if let rows=json["candidates"] as? [[String:Any]],let content=rows.first?["content"] as? [String:Any],let parts=content["parts"] as? [[String:Any]] {let text=parts.filter{$0["thought"] as? Bool != true}.compactMap{$0["text"] as? String}.joined(separator:"\n");if !text.isEmpty{answer = text}}
+        case .responses:
+            if let rows=json["output"] as? [[String:Any]] {let text=rows.flatMap{$0["content"] as? [[String:Any]] ?? []}.filter{$0["type"] as? String == "output_text"}.compactMap{$0["text"] as? String}.joined(separator:"\n");if !text.isEmpty{answer = text}}
+        }
+        guard let answer else {
+            throw CoreError("No text returned by provider (model may be incompatible, blocked, or out of output tokens).")
+        }
+        guard let secret = Self.credential(in: req) else { return answer }
+        // Do not introduce a matching credential through the replacement text.
+        let marker = "[credential redacted]"
+        let replacement = marker.range(of: secret, options: .literal) == nil ? marker : "█"
+        let output = answer.replacingOccurrences(of: secret, with: replacement, options: .literal)
+        guard output.range(of: secret, options: .literal) == nil else {
+            throw CoreError("The provider response could not be safely displayed.")
+        }
+        return output
     }
 }
 public struct Collective: Sendable {
