@@ -35,7 +35,7 @@ struct SynapseOpeningMark: View {
                         .transition(.opacity)
                 }
             }
-            .frame(height: 150)
+            .frame(height: 196)
             .clipShape(RoundedRectangle(cornerRadius: 26))
             .accessibilityHidden(true)
             .allowsHitTesting(false)
@@ -69,9 +69,9 @@ struct SynapseOpeningMark: View {
             do { try await Task.sleep(nanoseconds: 22_000_000) } catch { return }
             if !recordingFixture && allowSound && scenePhase == .active { startSound() }
             withAnimation(.linear(duration: duration)) { progress = 1 }
-            do { try await Task.sleep(nanoseconds: 1_260_000_000) } catch { return }
+            do { try await Task.sleep(nanoseconds: 1_630_000_000) } catch { return }
             withAnimation(.easeInOut(duration: 0.42)) { showScene = false }
-            do { try await Task.sleep(nanoseconds: 1_600_000_000) } catch { return }
+            do { try await Task.sleep(nanoseconds: 1_230_000_000) } catch { return }
             stopSound()
         }
         .onDisappear { stopSound(); showScene = false }
@@ -163,7 +163,7 @@ private struct OpeningArtwork: View, Animatable {
                 }
             }
 
-            let draw = stage(0.51, 0.79)
+            let draw = stage(0.59, 0.84)
             if draw > 0 {
                 let mark = Path { path in
                     path.move(to: point(33, -27))
@@ -176,7 +176,7 @@ private struct OpeningArtwork: View, Animatable {
                 )
                 context.stroke(mark.trimmedPath(from: 0, to: draw), with: shading,
                                style: StrokeStyle(lineWidth: 7 * scale, lineCap: .round, lineJoin: .round))
-                let lock = stage(0.72, 0.91)
+                let lock = stage(0.78, 0.96)
                 context.fill(dot(point(49, -31), 3.8), with: .color(cyan.opacity(lock)))
                 context.fill(dot(point(-49, 31), 3.8), with: .color(pink.opacity(lock)))
             }

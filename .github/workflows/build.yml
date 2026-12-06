@@ -82,7 +82,7 @@ jobs:
       - name: Compile and launch on an iPhone simulator
         id: simulator
         env:
-          CAPTURE_OPENING_PR: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'ci/guarantee-opening-replay' }}
+          CAPTURE_OPENING_PR: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'ci/guarantee-opening-replay' || github.head_ref == 'feat/opening-depth-pass') }}
         run: |
           mkdir -p "$OUTPUT_DIR"
           SIMULATOR_ID="$(
@@ -226,7 +226,7 @@ jobs:
           (cd "$OUTPUT_DIR" && shasum -a 256 Synapse-unsigned.ipa > Synapse-unsigned.ipa.sha256)
 
       - name: Upload just the replay fixture preview for PR review
-        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'ci/guarantee-opening-replay'
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'ci/guarantee-opening-replay' || github.head_ref == 'feat/opening-depth-pass')
         uses: actions/upload-artifact@v7
         with:
           name: Synapse-opening-review
