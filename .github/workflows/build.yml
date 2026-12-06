@@ -112,7 +112,7 @@ jobs:
           APP="$DERIVED_DATA/Build/Products/Release-iphoneos/Synapse.app"
           EXECUTABLE="$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$APP/Info.plist")"
           test -x "$APP/$EXECUTABLE"
-          xcrun lipo -verify_arch arm64 "$APP/$EXECUTABLE"
+          xcrun lipo "$APP/$EXECUTABLE" -verify_arch arm64
           test ! -e "$APP/embedded.mobileprovision"
 
           STAGING="$(mktemp -d "$RUNNER_TEMP/synapse-ipa.XXXXXX")"
