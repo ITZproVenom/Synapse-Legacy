@@ -29,7 +29,8 @@ jobs:
   build:
     name: Test and build Synapse
     runs-on: macos-15
-    timeout-minutes: 25
+    # Leave room for a cold arm64 Release compile after the full simulator suites.
+    timeout-minutes: 40
     defaults:
       run:
         shell: bash
