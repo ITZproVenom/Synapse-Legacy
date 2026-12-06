@@ -5,6 +5,15 @@ options:
 packages:
   SynapseCore:
     path: .
+  SwiftNIOSSH:
+    url: https://github.com/apple/swift-nio-ssh
+    exactVersion: 0.15.0
+  SwiftNIO:
+    url: https://github.com/apple/swift-nio
+    exactVersion: 2.81.0
+  SwiftTerm:
+    url: https://github.com/migueldeicaza/SwiftTerm
+    exactVersion: 1.13.0
 targets:
   Synapse:
     type: application
@@ -16,6 +25,14 @@ targets:
     dependencies:
       - package: SynapseCore
         product: SynapseCore
+      - package: SwiftNIOSSH
+        product: NIOSSH
+      - package: SwiftNIO
+        product: NIOCore
+      - package: SwiftNIO
+        product: NIOPosix
+      - package: SwiftTerm
+        product: SwiftTerm
     info:
       path: Synapse-Info.plist
       properties:
@@ -26,7 +43,7 @@ targets:
               NSExceptionAllowsInsecureHTTPLoads: true
             '::1':
               NSExceptionAllowsInsecureHTTPLoads: true
-        NSLocalNetworkUsageDescription: Connect to your own local model servers.
+        NSLocalNetworkUsageDescription: Connect to your own local model servers and SSH hosts you explicitly enroll.
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.synapse.collective

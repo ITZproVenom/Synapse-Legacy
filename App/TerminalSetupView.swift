@@ -1,19 +1,25 @@
 import SwiftUI
 import SynapseCore
 
-/// Validates a draft only. It neither creates a profile nor performs SSH.
+/// Enrolls manually verified host pins. No network work or authentication runs here.
 struct TerminalSetupView: View {
     @State private var host = ""
     @State private var port = "22"
     @State private var fingerprint = ""
     @State private var result: Result<TerminalHostEndpoint, TerminalHostPinError>?
+    @State private var savedHosts: [EnrolledTerminalHost] = []
+    @State private var enrollmentCandidate: EnrolledTerminalHost?
+    @State private var removalCandidate: EnrolledTerminalHost?
+    @State private var storageMessage: String?
+    @State private var showingEnrollment = false
+    @State private var showingRemoval = false
     private enum Field: Hashable { case host, port, fingerprint }
     @FocusState private var focusedField: Field?
 
     var body: some View {
         Form {
             Section {
-                Text("Check the format of a host and its independently verified key fingerprint. Synapse won’t connect, request credentials, or run commands.")
+                Text("Connect to an SSH host you manage. Leaving this tab disconnects the session. Models cannot use this terminal.")
             }
             Section("Host") {
                 TextField("Hostname or IP address", text: $host)
@@ -58,6 +64,8 @@ struct TerminalSetupView: View {
                             Text("Nothing was saved. The server’s identity was not checked.")
                                 .font(.footnote)
                                 .foregroundStyle(.secondary)
+                            Button("Enroll this host") { requestEnrollment(endpoint) }
+                                .accessibilityIdentifier("terminal.enroll")
                         }
                     case .failure(let issue):
                         Text(message(for: issue))
@@ -66,8 +74,34 @@ struct TerminalSetupView: View {
                     }
                 }
             }
+            Section {
+                if savedHosts.isEmpty {
+                    Text("No trusted hosts enrolled").foregroundStyle(.secondary)
+                }
+                ForEach(savedHosts) { profile in
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text(profile.id).font(.headline)
+                        Text(profile.fingerprint)
+                            .font(.caption.monospaced())
+                            .foregroundStyle(.secondary)
+                            .textSelection(.enabled)
+                        NavigationLink("Open terminal") { TerminalConsoleView(enrollment: profile) }
+                        Button("Forget host", role: .destructive) {
+                            removalCandidate = profile
+                            showingRemoval = true
+                        }
+                    }
+                }
+                if let storageMessage {
+                    Text(storageMessage).font(.footnote).foregroundStyle(.secondary)
+                }
+            } header: {
+                Text("Trusted hosts")
+            } footer: {
+                Text("Host trust stays on this device. Saving a fingerprint does not confirm the server presented it.")
+            }
         }
-        .navigationTitle("SSH setup preview")
+        .navigationTitle("Terminal")
         .navigationBarTitleDisplayMode(.inline)
         .scrollDismissesKeyboard(.interactively)
         .toolbar {
@@ -79,9 +113,70 @@ struct TerminalSetupView: View {
                 }
             }
         }
+        .task { loadHosts() }
+        .alert("Trust this host key?", isPresented: $showingEnrollment, presenting: enrollmentCandidate) { candidate in
+            Button("Enroll host") { enroll(candidate) }
+            Button("Cancel", role: .cancel) {}
+        } message: { candidate in
+            Text("Only continue if you manage \(candidate.id) and verified this fingerprint separately:\n\n\(candidate.fingerprint)")
+        }
+        .alert("Forget this host?", isPresented: $showingRemoval, presenting: removalCandidate) { candidate in
+            Button("Forget host", role: .destructive) { forget(candidate) }
+            Button("Cancel", role: .cancel) {}
+        } message: { candidate in
+            Text("Remove the trusted fingerprint for \(candidate.id).")
+        }
         .onChange(of: host) { _, _ in result = nil }
         .onChange(of: port) { _, _ in result = nil }
         .onChange(of: fingerprint) { _, _ in result = nil }
+    }
+
+    private func loadHosts() {
+        do {
+            savedHosts = try TerminalHostStore.load()
+            storageMessage = nil
+        } catch {
+            storageMessage = "Trusted hosts could not be opened. Unlock this device and try again."
+        }
+    }
+
+    private func requestEnrollment(_ endpoint: TerminalHostEndpoint) {
+        do {
+            let enteredHost = try TerminalHostEndpoint(host: host, port: Int(port) ?? 0)
+            guard enteredHost == endpoint else { return }
+            enrollmentCandidate = try EnrolledTerminalHost(endpoint: endpoint, fingerprint: fingerprint)
+            showingEnrollment = true
+        } catch {
+            result = nil
+        }
+    }
+
+    private func enroll(_ candidate: EnrolledTerminalHost) {
+        do {
+            savedHosts = try TerminalHostStore.enroll(candidate)
+            storageMessage = "Trusted host saved."
+            result = nil
+            host = ""
+            port = "22"
+            fingerprint = ""
+        } catch TerminalHostStore.Issue.alreadyEnrolled {
+            storageMessage = "This host is already enrolled. To replace its key, forget it first and verify the new fingerprint separately."
+        } catch TerminalHostStore.Issue.full {
+            storageMessage = "You can enroll up to 32 hosts on this device."
+        } catch {
+            storageMessage = "The trusted host could not be saved."
+        }
+        enrollmentCandidate = nil
+    }
+
+    private func forget(_ candidate: EnrolledTerminalHost) {
+        do {
+            savedHosts = try TerminalHostStore.forget(candidate)
+            storageMessage = "Trusted host forgotten."
+        } catch {
+            storageMessage = "The trusted host could not be removed."
+        }
+        removalCandidate = nil
     }
 
     private func validate() {

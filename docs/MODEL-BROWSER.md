@@ -1,6 +1,8 @@
 # Model browser
 
-This is the design for a separate, opt-in browsing session. It is not yet connected to a live browser. Provider-hosted web search is a different feature and does not count as navigation.
+In **Sending details → Add public source**, paste an English Wikipedia article URL. Synapse previews a short article extract and shows the models that would receive it. Attaching applies to one task, clears on a team or mode change, and does not give models access to the browser or your accounts. Previewing does not send the article to a model; explicitly attaching it and sending the task does.
+
+The rest of this document describes a possible isolated browsing session, not features included in this build. Provider-hosted web search is a different feature and does not count as navigation.
 
 ## First browser experience
 
