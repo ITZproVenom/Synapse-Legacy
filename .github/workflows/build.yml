@@ -80,6 +80,7 @@ jobs:
           xcodegen generate --spec project.yml
 
       - name: Compile and launch on an iPhone simulator
+        id: simulator
         run: |
           mkdir -p "$OUTPUT_DIR"
           SIMULATOR_ID="$(
@@ -149,6 +150,19 @@ jobs:
               --path "$RUNNER_TEMP/Synapse-$appearance.xcresult" \
               --output-path "$destination"
             test -n "$(find "$destination" -type f -name '*.png' -print -quit)"
+          done
+
+      - name: Summarize failed simulator tests
+        if: failure() && steps.simulator.outcome == 'failure'
+        continue-on-error: true
+        run: |
+          for appearance in light dark; do
+            result="$RUNNER_TEMP/Synapse-$appearance.xcresult"
+            if [ -d "$result" ]; then
+              echo "::group::Simulator test summary ($appearance)"
+              xcrun xcresulttool get test-results summary --path "$result" || true
+              echo "::endgroup::"
+            fi
           done
 
       - name: Build an unsigned iPhone app
