@@ -1,0 +1,75 @@
+name: Draft iOS release
+
+'on':
+  workflow_dispatch:
+    inputs:
+      build_run_id:
+        description: Successful iOS CI run ID for the release commit
+        required: true
+        type: string
+      release_tag:
+        description: Existing version tag at the same commit (vMAJOR.MINOR.PATCH)
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: synapse-release-draft
+  cancel-in-progress: false
+
+jobs:
+  draft:
+    if: github.ref == 'refs/heads/main' && github.event.repository.fork == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      BUILD_RUN: ${{ inputs.build_run_id }}
+      RELEASE_TAG: ${{ inputs.release_tag }}
+    steps:
+      - name: Validate the release tag and successful build provenance
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$BUILD_RUN" =~ ^[1-9][0-9]{0,19}$ ]]
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          current="$(gh api "repos/$GH_REPO/commits/main" --jq .sha)"
+          tagged="$(gh api "repos/$GH_REPO/commits/$RELEASE_TAG" --jq .sha)"
+          [[ "$GITHUB_SHA" == "$current" && "$GITHUB_SHA" == "$tagged" ]]
+          expected_workflow="$(gh api "repos/$GH_REPO/actions/workflows/build.yml" --jq .id)"
+          gh api "repos/$GH_REPO/actions/runs/$BUILD_RUN" > "$RUNNER_TEMP/release-run.json"
+          jq -e --arg sha "$GITHUB_SHA" --arg repo "$GH_REPO" --argjson workflow "$expected_workflow" '
+            .workflow_id == $workflow and .status == "completed" and .conclusion == "success"
+            and .head_repository.full_name == $repo and .head_branch == "main" and .head_sha == $sha
+            and (.event == "push" or .event == "workflow_dispatch")
+          ' "$RUNNER_TEMP/release-run.json" >/dev/null
+
+      - name: Check the unsigned IPA before attaching it
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/verified-ipa"
+          gh run download "$BUILD_RUN" --name Synapse-iOS --dir "$RUNNER_TEMP/verified-ipa"
+          cd "$RUNNER_TEMP/verified-ipa"
+          [[ -f Synapse-unsigned.ipa && ! -L Synapse-unsigned.ipa ]]
+          [[ -f Synapse-unsigned.ipa.sha256 && ! -L Synapse-unsigned.ipa.sha256 ]]
+          [[ "$(wc -l < Synapse-unsigned.ipa.sha256)" == 1 ]]
+          grep -Ex '[0-9a-f]{64}  Synapse-unsigned\.ipa' Synapse-unsigned.ipa.sha256 >/dev/null
+          sha256sum --check --strict Synapse-unsigned.ipa.sha256
+          unzip -tq Synapse-unsigned.ipa
+
+      - name: Stage the verified IPA on the Releases page as a draft
+        shell: bash
+        run: |
+          set -euo pipefail
+          tagged="$(gh api "repos/$GH_REPO/commits/$RELEASE_TAG" --jq .sha)"
+          [[ "$GITHUB_SHA" == "$tagged" ]]
+          cd "$RUNNER_TEMP/verified-ipa"
+          gh release create "$RELEASE_TAG" Synapse-unsigned.ipa Synapse-unsigned.ipa.sha256 \
+            --draft --verify-tag --title "Synapse $RELEASE_TAG" \
+            --notes "Unsigned iPhone IPA. Verified build and checksum from iOS CI run $BUILD_RUN at $GITHUB_SHA. Installation requires signing."
